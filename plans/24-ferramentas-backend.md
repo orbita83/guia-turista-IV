@@ -49,3 +49,4 @@ Sem teste novo: não há comportamento novo, e os 422 existentes são a garantia
 - `extend-exclude` inclui `*.md`, porque o `ruff format` em modo preview alterava a transcrição da atividade.
 
 - A `development` trouxe o PR #42 durante a execução. Emenda aprovada: `run-backend-python.mjs` passa a usar `uv run python`, e o `.coveragerc` foi removido, mantendo no `pyproject.toml` o piso de 91% das linhas (a cobertura do backend deixa de contar ramos).
+- Correção da emenda: o `.coveragerc` foi restaurado, porque o `test:coverage` do husky depende dele (80% com ramos). O `task test` usa `--cov-config=pyproject.toml` e mantém 91% das linhas.
