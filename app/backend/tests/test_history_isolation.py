@@ -3,8 +3,8 @@ import sys
 
 from fastapi.testclient import TestClient
 
-from app.core.dependencies import get_storage
 from app.core.storage import TripStorage
+from app.dependencies import get_storage
 from app.main import app
 
 

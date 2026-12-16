@@ -1,6 +1,9 @@
+"""Composição das dependências das rotas e seus apelidos `Annotated`."""
+
 import logging
 import math
 import time
+from http import HTTPStatus
 from typing import Annotated, Any
 
 import httpx
@@ -8,8 +11,8 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.circuit_breaker import CircuitBreaker
+from app.core.config import Settings, get_settings
 
-VISITOR_TTL_SECONDS = 2 * 60 * 60
 logger = logging.getLogger(__name__)
 
 
@@ -17,7 +20,8 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
     client = getattr(request.app.state, 'http_client', None)
     if client is None:
         raise HTTPException(
-            status_code=503, detail='Cliente HTTP indisponível.'
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+            detail='Cliente HTTP indisponível.',
         )
     return client
 
@@ -33,9 +37,15 @@ def get_storage(request: Request) -> Any:
     storage = getattr(request.app.state, 'trip_storage', None)
     if storage is None:
         raise HTTPException(
-            status_code=503, detail='Armazenamento indisponível.'
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+            detail='Armazenamento indisponível.',
         )
     return storage
+
+
+def get_optional_storage(request: Request) -> Any | None:
+    """Storage para dados acessórios, como a telemetria do stream."""
+    return getattr(request.app.state, 'trip_storage', None)
 
 
 def get_session_storage(request: Request) -> Any:
@@ -52,7 +62,7 @@ def get_circuit_breakers(request: Request) -> dict[str, CircuitBreaker]:
         for name in ('weather', 'guide')
     ):
         raise HTTPException(
-            status_code=503,
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
             detail='Disjuntores de integração indisponíveis.',
         )
     return breakers
@@ -63,7 +73,10 @@ def get_current_user(
 ) -> dict[str, Any]:
     user = request.session.get('usuario')
     if not isinstance(user, dict) or not user.get('id'):
-        raise HTTPException(status_code=401, detail='Autenticação necessária.')
+        raise HTTPException(
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Autenticação necessária.',
+        )
 
     session_id = request.session.get('session_id')
     if not isinstance(session_id, str) or not storage.valid_session(
@@ -71,7 +84,8 @@ def get_current_user(
     ):
         request.session.clear()
         raise HTTPException(
-            status_code=401, detail='Sessão inválida ou encerrada.'
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Sessão inválida ou encerrada.',
         )
 
     if user.get('tipo') == 'visitante':
@@ -96,6 +110,20 @@ def get_current_user(
                 )
             request.session.clear()
             raise HTTPException(
-                status_code=401, detail='A sessão de visitante expirou.'
+                status_code=HTTPStatus.UNAUTHORIZED,
+                detail='A sessão de visitante expirou.',
             )
     return user
+
+
+type HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
+type SettingsDep = Annotated[Settings, Depends(get_settings)]
+type CircuitBreakersDep = Annotated[
+    dict[str, CircuitBreaker], Depends(get_circuit_breakers)
+]
+type StorageDep = Annotated[Any, Depends(get_storage)]
+type OptionalStorageDep = Annotated[Any | None, Depends(get_optional_storage)]
+type SessionFactoryDep = Annotated[
+    async_sessionmaker[AsyncSession] | None, Depends(get_session_factory)
+]
+type CurrentUser = Annotated[dict[str, Any], Depends(get_current_user)]

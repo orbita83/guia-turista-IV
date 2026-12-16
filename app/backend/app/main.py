@@ -5,11 +5,11 @@ from contextlib import asynccontextmanager
 from http import HTTPStatus
 from importlib import import_module
 from time import monotonic, perf_counter
-from typing import Annotated, Any
+from typing import Any
 from uuid import uuid4
 
 import httpx
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import (
@@ -22,7 +22,6 @@ from prometheus_client import (
 )
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.middleware.sessions import SessionMiddleware
@@ -31,9 +30,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
 from app.core.database import create_engine, create_session_factory
-from app.core.dependencies import get_current_user, get_session_factory
 from app.core.operational import operational_snapshot
 from app.core.storage import TripStorage
+from app.dependencies import CurrentUser, SessionFactoryDep
 from app.routers import auth, streaming, trips
 
 REQUEST_ID_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,64}')
@@ -244,11 +243,6 @@ async def healthz() -> dict[str, str]:
     return {'status': 'ok'}
 
 
-type SessionFactoryDep = Annotated[
-    async_sessionmaker[AsyncSession] | None, Depends(get_session_factory)
-]
-
-
 @app.get('/readyz', tags=['operação'])
 async def readyz(
     request: Request,
@@ -283,7 +277,7 @@ async def readyz(
 @app.get('/api/v1/operacao/telemetria', tags=['operação'])
 async def operational_telemetry(
     request: Request,
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUser,
 ) -> dict[str, Any]:
     """Métricas operacionais: uptime deste processo e roteiros persistidos globalmente.
 

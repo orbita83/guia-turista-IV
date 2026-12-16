@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import main
 from app.core.circuit_breaker import CircuitState
-from app.core.dependencies import get_session_factory
+from app.dependencies import get_session_factory
 from app.main import app
 
 
