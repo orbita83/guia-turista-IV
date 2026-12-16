@@ -6,9 +6,9 @@ from pydantic import BaseModel, Field
 class User(BaseModel):
     id: str
     nome: str
-    email: str = ""
-    foto: str = ""
-    tipo: Literal["google", "visitante"]
+    email: str = ''
+    foto: str = ''
+    tipo: Literal['google', 'visitante']
 
 
 class GoogleLoginRequest(BaseModel):

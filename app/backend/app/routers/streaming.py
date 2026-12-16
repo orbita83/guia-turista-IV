@@ -1,4 +1,5 @@
 """SSE do guia separado do planejamento; não cria nem altera viagens."""
+
 import asyncio
 import json
 import time
@@ -24,7 +25,9 @@ _active_requests: set[str] = set()
 
 
 def _frame(event: str, payload: dict[str, Any]) -> str:
-    return f'event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n'
+    return (
+        f'event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n'
+    )
 
 
 def _observe(request: Request, event: str, started: float) -> None:
@@ -69,7 +72,7 @@ def _resolve_session_timing(request: Request) -> tuple[str, float]:
         request.session['session_started_at'] = started_at
     try:
         started_at_f = float(started_at)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         started_at_f = now
         request.session['session_started_at'] = started_at_f
 
@@ -97,7 +100,9 @@ def _telemetry_data(
             'userId': str(user.get('id', '')),
             'displayName': str(user.get('nome') or 'Viajante'),
             'kind': user.get('tipo', 'visitante'),
-            'persistence': 'permanente' if user.get('tipo') == 'google' else 'temporaria',
+            'persistence': 'permanente'
+            if user.get('tipo') == 'google'
+            else 'temporaria',
             'sessionStartedAt': started_at_iso,
             'sessionDurationMs': duration_ms,
         },
@@ -123,20 +128,28 @@ async def stream_guide(
     async with _locks_guard:
         if key in _active_requests:
             _observe(request, 'conflict', started)
-            raise HTTPException(409, 'Já existe uma geração de guia em andamento para este destino.')
+            raise HTTPException(
+                409,
+                'Já existe uma geração de guia em andamento para este destino.',
+            )
         _active_requests.add(key)
 
     async def events() -> AsyncIterator[str]:
         stream = stream_guide_with_diagnostics(
-            payload.destino, api_key=settings.gemini_api_key,
-            timeout_seconds=settings.gemini_timeout_seconds, context=context,
+            payload.destino,
+            api_key=settings.gemini_api_key,
+            timeout_seconds=settings.gemini_timeout_seconds,
+            context=context,
         )
         pending: asyncio.Task | None = None
         first_chunk = False
         outcome = 'cancelled'
         _observe(request, 'started', started)
         # 1. Telemetria inicial emitida imediatamente no canal de conexão
-        yield _frame('telemetry', _telemetry_data(request, user, 'connected', started, request_id))
+        yield _frame(
+            'telemetry',
+            _telemetry_data(request, user, 'connected', started, request_id),
+        )
         try:
             while True:
                 if await request.is_disconnected():
@@ -144,14 +157,21 @@ async def stream_guide(
                 pending = asyncio.create_task(anext(stream))
                 # Poll while the provider is silent: disconnect must cancel its work.
                 while not pending.done():
-                    await asyncio.wait({pending}, timeout=.1)
+                    await asyncio.wait({pending}, timeout=0.1)
                     if await request.is_disconnected():
                         return
                 try:
                     event, data = pending.result()
                 except StopAsyncIteration:
                     outcome = 'error'
-                    yield _frame('error', {'code': 'incomplete_stream', 'message': 'A geração terminou sem confirmação.', 'done': True})
+                    yield _frame(
+                        'error',
+                        {
+                            'code': 'incomplete_stream',
+                            'message': 'A geração terminou sem confirmação.',
+                            'done': True,
+                        },
+                    )
                     break
                 pending = None
                 if event == 'chunk' and data.get('chunk') and not first_chunk:
@@ -159,16 +179,37 @@ async def stream_guide(
                     _observe(request, 'first_chunk', started)
                 if event == 'done':
                     outcome = 'completed'
-                    if data.get('diagnostico_ia', {}).get('fallback_utilizado'):
+                    if data.get('diagnostico_ia', {}).get(
+                        'fallback_utilizado'
+                    ):
                         _observe(request, 'fallback', started)
                 elif event == 'error':
                     outcome = 'error'
                 yield _frame(event, data)
                 if event == 'chunk':
-                    yield _frame('telemetry', _telemetry_data(request, user, 'streaming', started, request_id))
+                    yield _frame(
+                        'telemetry',
+                        _telemetry_data(
+                            request, user, 'streaming', started, request_id
+                        ),
+                    )
                 elif event == 'done':
-                    extra_data = {'diagnostico_ia': data.get('diagnostico_ia')} if data.get('diagnostico_ia') else None
-                    yield _frame('telemetry', _telemetry_data(request, user, 'completed', started, request_id, extra=extra_data))
+                    extra_data = (
+                        {'diagnostico_ia': data.get('diagnostico_ia')}
+                        if data.get('diagnostico_ia')
+                        else None
+                    )
+                    yield _frame(
+                        'telemetry',
+                        _telemetry_data(
+                            request,
+                            user,
+                            'completed',
+                            started,
+                            request_id,
+                            extra=extra_data,
+                        ),
+                    )
                     break
                 elif event == 'error':
                     break
@@ -176,7 +217,14 @@ async def stream_guide(
             raise
         except Exception:  # noqa: BLE001 - stream failures use a safe terminal event
             outcome = 'error'
-            yield _frame('error', {'code': 'stream_error', 'message': 'Não foi possível gerar o guia.', 'done': True})
+            yield _frame(
+                'error',
+                {
+                    'code': 'stream_error',
+                    'message': 'Não foi possível gerar o guia.',
+                    'done': True,
+                },
+            )
         finally:
             # Starlette cancellation scopes can cancel cleanup awaits too.
             with anyio.CancelScope(shield=True):
@@ -191,6 +239,11 @@ async def stream_guide(
                         _active_requests.discard(key)
                     _observe(request, outcome, started)
 
-    return StreamingResponse(events(), media_type='text/event-stream', headers={
-        'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no',
-    })
+    return StreamingResponse(
+        events(),
+        media_type='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache, no-transform',
+            'X-Accel-Buffering': 'no',
+        },
+    )

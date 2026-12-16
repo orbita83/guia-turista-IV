@@ -113,14 +113,14 @@ O perfil salvo em uma viagem registra o resultado daquela consulta. Uma viagem a
 
 ## 6. Execução dos Testes Automatizados
 
-Com as ferramentas disponíveis no ambiente (Python 3.13 e `pytest`):
+Em `app/backend`:
 
 ```powershell
-python -m pytest app/backend/tests/test_altimetria_service.py -v
+uv run pytest tests/test_altimetria_service.py -v
 ```
 
 Verificação estática de conformidade e linting:
 
 ```powershell
-python -m ruff check app/backend/app/schemas/roteiros.py app/backend/app/services/altimetria_service.py app/backend/tests/test_altimetria_service.py
+uv run ruff check app/schemas/roteiros.py app/services/altimetria_service.py tests/test_altimetria_service.py
 ```

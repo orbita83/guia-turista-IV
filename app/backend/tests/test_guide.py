@@ -8,15 +8,23 @@ import pytest
 from app.services import guide
 
 VALID_GUIDE = (
-    "📍 Pontos turísticos\nPraça central e museu local.\n\n"
-    "🍽️ Culinária\nPrato regional e fruta da estação.\n\n"
-    "💡 Dica de ouro\nConfirme horários com fontes locais."
+    '📍 Pontos turísticos\nPraça central e museu local.\n\n'
+    '🍽️ Culinária\nPrato regional e fruta da estação.\n\n'
+    '💡 Dica de ouro\nConfirme horários com fontes locais.'
 )
 
 
 def test_guide_instructions_cover_required_concise_itinerary() -> None:
     instructions = guide.GUIDE_INSTRUCTIONS.lower()
-    for required in ("20 palavras", "manha", "tarde", "noite", "15 palavras", "clima", "indisponivel"):
+    for required in (
+        '20 palavras',
+        'manha',
+        'tarde',
+        'noite',
+        '15 palavras',
+        'clima',
+        'indisponivel',
+    ):
         assert required in instructions
 
 
@@ -28,14 +36,16 @@ async def test_guide_receives_planning_preferences(monkeypatch) -> None:
         captured.update(context)
         return VALID_GUIDE
 
-    monkeypatch.setattr(guide, "_request_guide", request)
+    monkeypatch.setattr(guide, '_request_guide', request)
     text, diagnostics = await guide.get_guide_with_diagnostics(
-        "Recife", api_key="test-key", timeout_seconds=1,
-        context={"duracao_dias": 3, "perfis": ["cultural", "familia"]},
+        'Recife',
+        api_key='test-key',
+        timeout_seconds=1,
+        context={'duracao_dias': 3, 'perfis': ['cultural', 'familia']},
     )
     assert text == VALID_GUIDE
-    assert diagnostics["status"] == "sucesso"
-    assert captured == {"duracao_dias": 3, "perfis": ["cultural", "familia"]}
+    assert diagnostics['status'] == 'sucesso'
+    assert captured == {'duracao_dias': 3, 'perfis': ['cultural', 'familia']}
 
 
 @pytest.mark.asyncio
@@ -49,7 +59,9 @@ async def test_guide_wait_does_not_block_other_coroutines(monkeypatch) -> None:
         released_at.append(time.monotonic())
         release.set()
 
-    def slow_request(destination: str, api_key: str, timeout_seconds: float) -> str:
+    def slow_request(
+        destination: str, api_key: str, timeout_seconds: float
+    ) -> str:
         started.set()
         release.wait()
         return VALID_GUIDE
@@ -58,13 +70,13 @@ async def test_guide_wait_does_not_block_other_coroutines(monkeypatch) -> None:
         await asyncio.sleep(0)
         progressed_at.append(time.monotonic())
 
-    monkeypatch.setattr(guide, "_request_guide", slow_request)
+    monkeypatch.setattr(guide, '_request_guide', slow_request)
     timer = threading.Timer(0.2, release_worker)
     timer.start()
     request = asyncio.create_task(
         guide.get_guide_with_diagnostics(
-            "Recife",
-            api_key="test-key",
+            'Recife',
+            api_key='test-key',
             timeout_seconds=2,
         )
     )
@@ -83,9 +95,9 @@ async def test_guide_wait_does_not_block_other_coroutines(monkeypatch) -> None:
     assert progressed_at[0] < released_at[0]
     assert text == VALID_GUIDE
     assert diagnostics == {
-        "status": "sucesso",
-        "modelo": guide.MODEL,
-        "fallback_utilizado": False,
+        'status': 'sucesso',
+        'modelo': guide.MODEL,
+        'fallback_utilizado': False,
     }
 
 
@@ -97,17 +109,19 @@ async def test_guide_timeout_returns_existing_fallback_and_diagnostic(
     release = threading.Event()
     finished = threading.Event()
 
-    def slow_request(destination: str, api_key: str, timeout_seconds: float) -> str:
+    def slow_request(
+        destination: str, api_key: str, timeout_seconds: float
+    ) -> str:
         started.set()
         release.wait()
         finished.set()
         return VALID_GUIDE
 
-    monkeypatch.setattr(guide, "_request_guide", slow_request)
+    monkeypatch.setattr(guide, '_request_guide', slow_request)
     request = asyncio.create_task(
         guide.get_guide_with_diagnostics(
-            "Recife",
-            api_key="test-key",
+            'Recife',
+            api_key='test-key',
             timeout_seconds=0.02,
         )
     )
@@ -119,12 +133,12 @@ async def test_guide_timeout_returns_existing_fallback_and_diagnostic(
         release.set()
 
     assert await asyncio.to_thread(finished.wait, 1)
-    assert "Guia de contingência para Recife" in text
+    assert 'Guia de contingência para Recife' in text
     assert diagnostics == {
-        "status": "fallback",
-        "modelo": guide.MODEL,
-        "fallback_utilizado": True,
-        "motivo": "timeout",
+        'status': 'fallback',
+        'modelo': guide.MODEL,
+        'fallback_utilizado': True,
+        'motivo': 'timeout',
     }
 
 
@@ -136,17 +150,19 @@ async def test_guide_cancellation_propagates_without_returning_fallback(
     release = threading.Event()
     finished = threading.Event()
 
-    def slow_request(destination: str, api_key: str, timeout_seconds: float) -> str:
+    def slow_request(
+        destination: str, api_key: str, timeout_seconds: float
+    ) -> str:
         started.set()
         release.wait()
         finished.set()
         return VALID_GUIDE
 
-    monkeypatch.setattr(guide, "_request_guide", slow_request)
+    monkeypatch.setattr(guide, '_request_guide', slow_request)
     request = asyncio.create_task(
         guide.get_guide_with_diagnostics(
-            "Recife",
-            api_key="test-key",
+            'Recife',
+            api_key='test-key',
             timeout_seconds=2,
         )
     )
@@ -164,10 +180,10 @@ async def test_guide_cancellation_propagates_without_returning_fallback(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("failure", "reason"),
+    ('failure', 'reason'),
     [
-        (httpx.ConnectError("network unavailable"), "falha_rede"),
-        (ValueError("resposta_inadequada"), "resposta_inadequada"),
+        (httpx.ConnectError('network unavailable'), 'falha_rede'),
+        (ValueError('resposta_inadequada'), 'resposta_inadequada'),
     ],
 )
 async def test_guide_provider_failures_keep_existing_diagnostics(
@@ -175,40 +191,44 @@ async def test_guide_provider_failures_keep_existing_diagnostics(
     failure: Exception,
     reason: str,
 ) -> None:
-    def failed_request(destination: str, api_key: str, timeout_seconds: float) -> str:
+    def failed_request(
+        destination: str, api_key: str, timeout_seconds: float
+    ) -> str:
         raise failure
 
-    monkeypatch.setattr(guide, "_request_guide", failed_request)
+    monkeypatch.setattr(guide, '_request_guide', failed_request)
     text, diagnostics = await guide.get_guide_with_diagnostics(
-        "Recife",
-        api_key="test-key",
+        'Recife',
+        api_key='test-key',
         timeout_seconds=1,
     )
 
-    assert "Guia de contingência para Recife" in text
-    assert diagnostics["status"] == "fallback"
-    assert diagnostics["fallback_utilizado"] is True
-    assert diagnostics["motivo"] == reason
+    assert 'Guia de contingência para Recife' in text
+    assert diagnostics['status'] == 'fallback'
+    assert diagnostics['fallback_utilizado'] is True
+    assert diagnostics['motivo'] == reason
 
 
 @pytest.mark.asyncio
 async def test_guide_missing_key_keeps_existing_fallback_and_diagnostic(
     monkeypatch,
 ) -> None:
-    def unexpected_request(destination: str, api_key: str, timeout_seconds: float) -> str:
-        raise AssertionError("Gemini must not be called without an API key")
+    def unexpected_request(
+        destination: str, api_key: str, timeout_seconds: float
+    ) -> str:
+        raise AssertionError('Gemini must not be called without an API key')
 
-    monkeypatch.setattr(guide, "_request_guide", unexpected_request)
+    monkeypatch.setattr(guide, '_request_guide', unexpected_request)
     text, diagnostics = await guide.get_guide_with_diagnostics(
-        "Recife",
-        api_key=" ",
+        'Recife',
+        api_key=' ',
         timeout_seconds=1,
     )
 
-    assert "Guia de contingência para Recife" in text
+    assert 'Guia de contingência para Recife' in text
     assert diagnostics == {
-        "status": "fallback",
-        "modelo": guide.MODEL,
-        "fallback_utilizado": True,
-        "motivo": "chave_ausente",
+        'status': 'fallback',
+        'modelo': guide.MODEL,
+        'fallback_utilizado': True,
+        'motivo': 'chave_ausente',
     }

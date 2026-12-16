@@ -25,7 +25,7 @@ npm run dev --workspace @guia/backend
 npm run dev --workspace @guia/frontend
 ```
 
-O script do frontend executa Vite+; o script do backend inicia Uvicorn via `uv`.
+O script do frontend executa Vite+; o script do backend executa `uv run task run`.
 
 ## Verificação rápida
 
@@ -42,6 +42,15 @@ npm run check
 npm test
 npm run build
 ```
+
+Só o backend, em `app/backend`:
+
+```bash
+uv sync
+uv run task test
+```
+
+`task test` roda lint, tipos, testes e cobertura mínima de 91%. Para um teste: `uv run pytest -k <nome>`.
 
 ## Diagnóstico
 

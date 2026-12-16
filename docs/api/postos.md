@@ -234,17 +234,17 @@ if not resultado_postos.solucao_segura:
 Execução da suíte de 49 testes automatizados do serviço de autonomia com `uv`:
 
 ```powershell
-uv run --with-requirements requirements.lock python -m pytest tests/test_postos_service.py -v
+uv run pytest tests/test_postos_service.py -v
 ```
 
 Verificação estática de tipos com `mypy`:
 
 ```powershell
-uv run --with-requirements requirements.lock python -m mypy app/schemas/roteiros.py app/services/postos_service.py tests/test_postos_service.py
+uv run mypy app/schemas/roteiros.py app/services/postos_service.py tests/test_postos_service.py
 ```
 
 Validação de formatação e conformidade com `ruff`:
 
 ```powershell
-python -m ruff check app/backend/app/schemas/roteiros.py app/backend/app/services/postos_service.py app/backend/tests/test_postos_service.py
+uv run ruff check app/schemas/roteiros.py app/services/postos_service.py tests/test_postos_service.py
 ```

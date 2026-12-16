@@ -18,8 +18,19 @@ O Turborepo executa esta API em `http://localhost:8001` junto com o frontend em
 npm run dev --workspace @guia/backend
 ```
 
-Os comandos do workspace usam `requirements.lock` com `uv run`, sem exigir ativação
-manual de ambiente virtual. O arquivo `.env` da raiz fornece `GEMINI_API_KEY`,
+Os comandos do workspace usam as tarefas do Taskipy, definidas em `pyproject.toml`, sem
+exigir ativação manual de ambiente virtual. Dentro de `app/backend`:
+
+| Comando | O que faz |
+| --- | --- |
+| `uv sync` | instala as dependências travadas em `uv.lock` |
+| `uv run task run` | sobe a API na porta 8001 |
+| `uv run task format` | corrige avisos automáticos e formata |
+| `uv run task lint` | Ruff |
+| `uv run task typecheck` | mypy |
+| `uv run task test` | lint, tipos, testes e cobertura |
+
+ O arquivo `.env` da raiz fornece `GEMINI_API_KEY`,
 `GOOGLE_CLIENT_ID` e `SECRET_KEY`. A API publica OpenAPI em `/docs`, health em
 `/healthz` e readiness em `/readyz`.
 

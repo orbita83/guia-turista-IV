@@ -84,7 +84,7 @@ function hasSystemPythonTool(command, moduleName) {
 // 1. Tenta usar uv (alinhado aos scripts de app/backend/package.json).
 const uvCheck = spawnSync('uv', ['--version'], { stdio: 'ignore' });
 if (uvCheck.status === 0) {
-  runCommand('uv', ['run', '--with-requirements', 'requirements.lock', 'python', ...mappedArgs]);
+  runCommand('uv', ['run', 'python', ...mappedArgs]);
 }
 
 // 2. Fallback para o ambiente virtual local em app/backend/.venv.
@@ -111,12 +111,7 @@ console.error(
     `Não foi possível executar o Python do backend ${missingTarget}.`,
     'Nenhum `uv` foi encontrado no PATH, `app/backend/.venv` não existe e nenhum Python global possui as dependências.',
     'Para configurar o ambiente do backend (veja docs/operacao/ambiente-e-configuracao.md):',
-    '  - Instale o uv (https://docs.astral.sh/uv/), ou',
-    '  - Crie o ambiente virtual local em app/backend:',
-    '      cd app/backend',
-    '      python -m venv .venv',
-    '      # Windows: .venv\\Scripts\\Activate.ps1  |  Linux/macOS: source .venv/bin/activate',
-    '      pip install -r requirements-dev.txt',
+    '  - Instale o uv (https://docs.astral.sh/uv/) e rode `uv sync` em app/backend.',
   ].join('\n'),
 );
 process.exit(1);

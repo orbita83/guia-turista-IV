@@ -6,16 +6,16 @@ from enum import StrEnum
 from time import monotonic
 from typing import Any, TypeVar
 
-T = TypeVar("T")
+T = TypeVar('T')
 _NO_FALLBACK: Any = object()
 
 
 class CircuitState(StrEnum):
     """Estados possíveis do disjuntor de circuito."""
 
-    CLOSED = "closed"
-    OPEN = "open"
-    HALF_OPEN = "half_open"
+    CLOSED = 'closed'
+    OPEN = 'open'
+    HALF_OPEN = 'half_open'
 
 
 class CircuitOpenError(Exception):
@@ -32,9 +32,9 @@ class CircuitBreaker:
         recovery_timeout: float = 15.0,
     ) -> None:
         if failure_threshold < 1:
-            raise ValueError("O limite de falhas deve ser maior que zero.")
+            raise ValueError('O limite de falhas deve ser maior que zero.')
         if recovery_timeout <= 0:
-            raise ValueError("O tempo de recuperação deve ser maior que zero.")
+            raise ValueError('O tempo de recuperação deve ser maior que zero.')
 
         self.name = name
         self.failure_threshold = failure_threshold
@@ -146,10 +146,10 @@ class CircuitBreaker:
     def status(self) -> dict[str, str | int | float | None]:
         """Retorna informações do disjuntor para diagnóstico."""
         return {
-            "name": self.name,
-            "state": self.state.value,
-            "failure_count": self.failure_count,
-            "total_calls": self.total_calls,
-            "total_fallbacks": self.total_fallbacks,
-            "opened_at": self.opened_at,
+            'name': self.name,
+            'state': self.state.value,
+            'failure_count': self.failure_count,
+            'total_calls': self.total_calls,
+            'total_fallbacks': self.total_fallbacks,
+            'opened_at': self.opened_at,
         }

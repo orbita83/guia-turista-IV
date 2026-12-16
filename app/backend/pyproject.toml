@@ -1,0 +1,181 @@
+[project]
+name = 'guia-backend'
+version = '0.1.0'
+description = 'API do Guia do Turista Inteligente'
+requires-python = '>=3.14'
+dependencies = [
+    'alembic',
+    'email-validator',
+    'fastapi[standard]',
+    'filelock',
+    'google-auth',
+    'google-genai',
+    'httpx',
+    'itsdangerous',
+    'orjson',
+    'prometheus-client',
+    'psycopg[binary]',
+    'pwdlib[argon2]',
+    'pydantic-settings',
+    'pyjwt',
+    'python-multipart',
+    'sqlalchemy[asyncio]',
+    'uvicorn[standard]',
+]
+
+[dependency-groups]
+dev = [
+    'factory-boy',
+    'freezegun',
+    'mypy',
+    'pytest',
+    'pytest-asyncio',
+    'pytest-cov',
+    'respx',
+    'ruff',
+    'taskipy',
+    'testcontainers',
+]
+
+[tool.ruff]
+line-length = 79
+extend-exclude = ['migrations', '*.md']
+
+[tool.ruff.lint]
+preview = true
+select = ['I', 'F', 'E', 'W', 'PL', 'PT', 'FAST']
+
+[tool.ruff.lint.per-file-ignores]
+# Código anterior à configuração do Ruff. A lista só diminui (QL-05).
+'app/core/circuit_breaker.py' = ['E501']
+'app/core/config.py' = ['E501', 'PLR2004']
+'app/core/operational.py' = ['E501']
+'app/core/storage.py' = ['E501']
+'app/core/stream_metrics.py' = ['E501']
+'app/main.py' = ['E501', 'FAST002', 'PLW0603']
+'app/routers/auth.py' = ['E501', 'FAST002']
+'app/routers/streaming.py' = [
+    'E501',
+    'FAST002',
+    'PLR0912',
+    'PLR0913',
+    'PLR0915',
+    'PLR0917',
+    'PLR2004',
+    'PLW0717',
+]
+'app/routers/trips.py' = [
+    'E501',
+    'FAST002',
+    'PLR0913',
+    'PLR0917',
+    'PLR2004',
+    'PLW0717',
+]
+'app/schemas/roteiros.py' = ['E501', 'PLR2004']
+'app/schemas/trips.py' = ['E501']
+'app/services/altimetria_service.py' = [
+    'E501',
+    'PLR0911',
+    'PLR0913',
+    'PLR0914',
+    'PLR2004',
+]
+'app/services/atrativos.py' = ['E501']
+'app/services/atrativos_osm.py' = ['E501', 'PLR0913', 'PLR2004', 'PLW0717']
+'app/services/custos_service.py' = [
+    'E501',
+    'PLR0912',
+    'PLR0913',
+    'PLR6301',
+    'PLW0717',
+]
+'app/services/gpx.py' = [
+    'E501',
+    'PLC0415',
+    'PLR0912',
+    'PLR0914',
+    'PLR0915',
+    'PLR0916',
+    'PLR2004',
+]
+'app/services/guide.py' = ['E501', 'PLR1702', 'PLW0717']
+'app/services/integrations.py' = ['E501', 'PLR0911', 'PLR0912', 'PLR2004']
+'app/services/postos_service.py' = [
+    'E501',
+    'PLR0911',
+    'PLR0912',
+    'PLR0913',
+    'PLR0914',
+    'PLR0915',
+    'PLR2004',
+    'PLR6104',
+    'PLR6201',
+]
+'app/services/trips.py' = [
+    'E501',
+    'PLR0912',
+    'PLR0913',
+    'PLR0914',
+    'PLR0915',
+    'PLR2004',
+    'PLR6104',
+]
+'tests/test_altimetria_service.py' = ['E501', 'PLC2401', 'PLR2004', 'PT011']
+'tests/test_atrativos_osm.py' = ['E501', 'PLC0415', 'PLR2004']
+'tests/test_circuit_breaker.py' = ['PLR2004', 'PT011']
+'tests/test_config_security.py' = ['PLR2004']
+'tests/test_custos_service.py' = ['E501', 'PLR2004']
+'tests/test_gpx.py' = ['E501', 'PLC0415', 'PLR2004']
+'tests/test_history_isolation.py' = ['E501', 'PLC0415', 'PLR2004']
+'tests/test_http_api.py' = ['E501', 'PLC0415', 'PLR0915', 'PLR2004', 'PLW0108']
+'tests/test_local_processing.py' = ['PLR2004']
+'tests/test_main_observability.py' = ['PLR2004']
+'tests/test_migrated_services.py' = ['E501', 'PLC0415', 'PLR2004', 'PT006']
+'tests/test_postos_service.py' = ['E501', 'PLR2004']
+'tests/test_route_geometry.py' = ['E501']
+'tests/test_schemas.py' = ['E501', 'PLC1901', 'PLR2004', 'PLR6301', 'PT006']
+'tests/test_session_cleanup.py' = ['PLC0415', 'PLR2004']
+'tests/test_stream_metrics.py' = ['PLC0415', 'PLR2004']
+'tests/test_streaming.py' = [
+    'E501',
+    'PLC0415',
+    'PLC1901',
+    'PLR0914',
+    'PLR0915',
+    'PLR2004',
+    'PLR6301',
+    'PT006',
+]
+
+[tool.ruff.format]
+preview = true
+quote-style = 'single'
+
+[tool.pytest]
+testpaths = ['tests']
+pythonpath = ['.']
+addopts = ['-p', 'no:warnings']
+asyncio_default_fixture_loop_scope = 'function'
+
+[tool.coverage.run]
+source = ['app']
+
+[tool.coverage.report]
+fail_under = 91
+show_missing = true
+skip_empty = true
+
+[tool.mypy]
+python_version = '3.14'
+exclude = ['migrations/']
+
+[tool.taskipy.tasks]
+lint = 'ruff check'
+typecheck = 'mypy .'
+pre_format = 'ruff check --fix'
+format = 'ruff format'
+run = 'fastapi dev app/main.py --port 8001'
+pre_test = 'task lint && task typecheck'
+test = 'pytest -x --cov=app --cov-config=pyproject.toml --cov-report=term-missing'
+post_test = 'coverage html --rcfile=pyproject.toml'

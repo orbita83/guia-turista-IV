@@ -47,9 +47,8 @@ app/backend/
 │   ├── conftest.py                   # Fixtures e isolamento dos testes
 │   ├── test_roteiros.py              # Testes de rotas, concorrência e streaming
 │   └── test_settings.py              # Testes das configurações
-├── requirements.txt                  # Dependências de execução Python
-├── requirements-dev.txt              # Ferramentas de desenvolvimento e testes
-├── requirements.lock                 # Versões instaladas e validadas
+├── pyproject.toml                # Dependências, Ruff, mypy, pytest e tarefas
+├── uv.lock                       # Versões instaladas e validadas
 ├── .env                              # Configuração local; não versionar
 └── .env.example                      # Modelo sem segredos; pode ser versionado
 ```

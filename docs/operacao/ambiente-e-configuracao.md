@@ -4,7 +4,7 @@
 
 ## Pré-requisitos
 
-- Python 3.12, conforme `app/backend/.python-version`.
+- [uv](https://docs.astral.sh/uv/) e Python 3.14, conforme `app/backend/.python-version`.
 - Node.js 22.23.4, conforme `.node-version`, e npm 11.18.0.
 - Dois terminais para execução local independente.
 - Acesso às APIs externas quando o modo integrado estiver ativo.
@@ -13,18 +13,11 @@
 
 ```bash
 cd app/backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements-dev.txt
-cp .env.example .env
+uv sync
+uv run task run
 ```
 
-No PowerShell, a ativação usual é:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
+O `uv` cria o ambiente virtual e instala as dependências; não é preciso ativá-lo. O `.env` fica na raiz do repositório, copiado de `.env.example`.
 
 ### Configuração conhecida
 
@@ -69,7 +62,7 @@ npm run dev
 
 O primeiro comando instala o Turbo e todos os workspaces npm. O segundo executa as tarefas `dev` disponíveis em `app/*`. Para limitar a execução a uma aplicação, use filtros do Turbo, por exemplo `npm exec -- turbo run dev --filter=@guia/frontend` após o workspace frontend existir.
 
-O ambiente virtual e as dependências Python permanecem independentes do npm. O workspace backend usa scripts adaptadores apenas para permitir orquestração pelo Turbo. `requirements.lock` registra as versões do ambiente validado; os arquivos `requirements*.txt` continuam sendo a declaração editável das dependências.
+O ambiente virtual e as dependências Python permanecem independentes do npm. O workspace backend usa scripts adaptadores apenas para permitir orquestração pelo Turbo. `pyproject.toml` declara as dependências e `uv.lock` registra as versões validadas.
 
 ## Portas e origens
 
