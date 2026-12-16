@@ -48,34 +48,42 @@ def mock_open_elevation_transport(
         if raise_exception:
             raise raise_exception
 
-        assert request.method == "POST"
-        assert request.url.path.endswith("/lookup")
+        assert request.method == 'POST'
+        assert request.url.path.endswith('/lookup')
 
         if raw_text is not None:
             return httpx.Response(
                 status_code,
-                content=raw_text.encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                content=raw_text.encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
             )
 
         if raw_json is not None:
             return httpx.Response(status_code, json=raw_json)
 
         payload = httpx.Response(status_code, content=request.content).json()
-        locations = payload.get("locations", [])
+        locations = payload.get('locations', [])
 
         if elevacoes is not None:
             results = [
-                {"latitude": loc["latitude"], "longitude": loc["longitude"], "elevation": elev}
+                {
+                    'latitude': loc['latitude'],
+                    'longitude': loc['longitude'],
+                    'elevation': elev,
+                }
                 for loc, elev in zip(locations, elevacoes, strict=False)
             ]
         else:
             results = [
-                {"latitude": loc["latitude"], "longitude": loc["longitude"], "elevation": 100.0}
+                {
+                    'latitude': loc['latitude'],
+                    'longitude': loc['longitude'],
+                    'elevation': 100.0,
+                }
                 for loc in locations
             ]
 
-        return httpx.Response(status_code, json={"results": results})
+        return httpx.Response(status_code, json={'results': results})
 
     return httpx.MockTransport(handler)
 
@@ -96,8 +104,8 @@ def test_coordenada_valida_e_schema():
     assert coordenada_valida(-90.1, 0.0) is False
     assert coordenada_valida(0.0, 180.1) is False
     assert coordenada_valida(0.0, -180.1) is False
-    assert coordenada_valida(float("nan"), 0.0) is False
-    assert coordenada_valida(0.0, float("inf")) is False
+    assert coordenada_valida(float('nan'), 0.0) is False
+    assert coordenada_valida(0.0, float('inf')) is False
 
     # Schema Pydantic
     c = Coordenada(latitude=-8.05, longitude=-34.90)
@@ -128,7 +136,10 @@ def test_validar_geometria_formatos_aceitos():
     tuplas = [(-8.0, -35.0), (-8.1, -35.1)]
     assert validar_geometria(tuplas) == tuplas
 
-    dicts = [{"latitude": -8.0, "longitude": -35.0}, {"lat": -8.1, "lon": -35.1}]
+    dicts = [
+        {'latitude': -8.0, 'longitude': -35.0},
+        {'lat': -8.1, 'lon': -35.1},
+    ]
     assert validar_geometria(dicts) == [(-8.0, -35.0), (-8.1, -35.1)]
 
 
@@ -143,9 +154,12 @@ def test_sucesso_percurso_plano():
     elevacoes = [150.0, 150.0, 150.0]
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
-            return await obter_perfil_topografico(geometria, client=client, limiar_ruido_m=2.0)
+            return await obter_perfil_topografico(
+                geometria, client=client, limiar_ruido_m=2.0
+            )
 
     res = asyncio.run(run())
     assert res.sucesso is True
@@ -156,7 +170,7 @@ def test_sucesso_percurso_plano():
     assert res.perda_elevacao_m == 0.0
     assert res.desnivel_liquido_m == 0.0
     assert res.dados_consumo is not None
-    assert res.dados_consumo.fator_terreno == "plano"
+    assert res.dados_consumo.fator_terreno == 'plano'
 
 
 def test_sucesso_percurso_com_subida():
@@ -165,9 +179,12 @@ def test_sucesso_percurso_com_subida():
     elevacoes = [100.0, 250.0, 450.0]
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
-            return await obter_perfil_topografico(geometria, client=client, limiar_ruido_m=0.0)
+            return await obter_perfil_topografico(
+                geometria, client=client, limiar_ruido_m=0.0
+            )
 
     res = asyncio.run(run())
     assert res.sucesso is True
@@ -184,9 +201,12 @@ def test_sucesso_percurso_com_descida():
     elevacoes = [800.0, 500.0, 200.0]
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
-            return await obter_perfil_topografico(geometria, client=client, limiar_ruido_m=0.0)
+            return await obter_perfil_topografico(
+                geometria, client=client, limiar_ruido_m=0.0
+            )
 
     res = asyncio.run(run())
     assert res.sucesso is True
@@ -212,9 +232,12 @@ def test_sucesso_percurso_perfil_misto():
     # Desnível líquido: 350 - 100 = +250m
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
-            return await obter_perfil_topografico(geometria, client=client, limiar_ruido_m=0.0)
+            return await obter_perfil_topografico(
+                geometria, client=client, limiar_ruido_m=0.0
+            )
 
     res = asyncio.run(run())
     assert res.sucesso is True
@@ -231,6 +254,7 @@ def test_sucesso_percurso_curto():
     elevacoes = [50.0, 80.0]
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
             return await obter_perfil_topografico(geometria, client=client)
@@ -248,6 +272,7 @@ def test_sucesso_percurso_longo_com_amostragem_limitada():
     max_amostras = 25
 
     transport = mock_open_elevation_transport()
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
             return await obter_perfil_topografico(
@@ -266,10 +291,16 @@ def test_sucesso_percurso_longo_com_amostragem_limitada():
 
 def test_sucesso_distancias_acumuladas_crescentes():
     """7. Distâncias acumuladas estritamente crescentes ao longo da rodovia."""
-    geometria = [(-8.0, -35.0), (-8.05, -35.05), (-8.1, -35.1), (-8.15, -35.15)]
+    geometria = [
+        (-8.0, -35.0),
+        (-8.05, -35.05),
+        (-8.1, -35.1),
+        (-8.15, -35.15),
+    ]
     elevacoes = [10.0, 20.0, 30.0, 40.0]
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
             return await obter_perfil_topografico(geometria, client=client)
@@ -279,7 +310,9 @@ def test_sucesso_distancias_acumuladas_crescentes():
     assert res.pontos[0].distancia_m == 0.0
     for i in range(1, len(res.pontos)):
         assert res.pontos[i].distancia_m > res.pontos[i - 1].distancia_m
-        assert res.pontos[i].distancia_km == round(res.pontos[i].distancia_m / 1000.0, 3)
+        assert res.pontos[i].distancia_km == round(
+            res.pontos[i].distancia_m / 1000.0, 3
+        )
 
 
 def test_sucesso_correspondencia_coordenadas_e_elevações():
@@ -288,6 +321,7 @@ def test_sucesso_correspondencia_coordenadas_e_elevações():
     elevacoes = [111.0, 222.0, 333.0]
 
     transport = mock_open_elevation_transport(elevacoes=elevacoes)
+
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
             return await obter_perfil_topografico(geometria, client=client)
@@ -323,6 +357,7 @@ def test_sucesso_reutilizacao_cliente_http_compartilhado():
 
 def test_falha_geometria_ausente_ou_vazia():
     """1 e 2. Geometria vazia ou ausente."""
+
     async def run():
         res1 = await obter_perfil_topografico([])
         res2 = await obter_perfil_topografico(None)  # type: ignore
@@ -337,19 +372,21 @@ def test_falha_geometria_ausente_ou_vazia():
 
 def test_falha_geometria_com_um_ponto():
     """11. Geometria com 1 único ponto (insuficiente para rota)."""
+
     async def run():
         return await obter_perfil_topografico([(-8.0, -35.0)])
 
     res = asyncio.run(run())
     assert res.sucesso is False
     assert res.status == StatusAltimetria.GEOMETRIA_INVALIDA
-    assert "insuficientes" in (res.mensagem or "").lower()
+    assert 'insuficientes' in (res.mensagem or '').lower()
 
 
 def test_falha_geometria_malformada():
     """2. Ponto em formato inválido (strings sem números, dados quebrados)."""
+
     async def run():
-        return await obter_perfil_topografico(["invalido", 123])  # type: ignore
+        return await obter_perfil_topografico(['invalido', 123])  # type: ignore
 
     res = asyncio.run(run())
     assert res.sucesso is False
@@ -358,6 +395,7 @@ def test_falha_geometria_malformada():
 
 def test_falha_coordenadas_fora_dos_limites():
     """3. Coordenadas fora dos limites geográficos válidos."""
+
     async def run():
         # Latitude 91.0 é inválida
         return await obter_perfil_topografico([(-8.0, -35.0), (91.0, -35.0)])
@@ -370,7 +408,9 @@ def test_falha_coordenadas_fora_dos_limites():
 def test_falha_resposta_http_erro():
     """4. Resposta HTTP 500 do Open-Elevation."""
     geometria = [(-8.0, -35.0), (-8.1, -35.1)]
-    transport = mock_open_elevation_transport(status_code=500, raw_text="Internal Server Error")
+    transport = mock_open_elevation_transport(
+        status_code=500, raw_text='Internal Server Error'
+    )
 
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
@@ -379,7 +419,7 @@ def test_falha_resposta_http_erro():
     res = asyncio.run(run())
     assert res.sucesso is False
     assert res.status == StatusAltimetria.ERRO_PROVEDOR
-    assert "500" in (res.mensagem or "")
+    assert '500' in (res.mensagem or '')
     # Não cria dados fictícios
     assert res.altitude_minima_m is None
     assert res.pontos == []
@@ -387,14 +427,21 @@ def test_falha_resposta_http_erro():
 
 def test_cota_excedida_retorna_estado_seguro_sem_pontos():
     """HTTP 429 não expõe o corpo do provedor nem fabrica topografia."""
+
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["X-API-Key"] == "chave-de-teste"
-        return httpx.Response(429, text='{"code":"quota_exceeded","secret":"nao-expor"}')
+        assert request.headers['X-API-Key'] == 'chave-de-teste'
+        return httpx.Response(
+            429, text='{"code":"quota_exceeded","secret":"nao-expor"}'
+        )
 
     async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
             return await obter_perfil_topografico(
-                [(-8.0, -35.0), (-8.1, -35.1)], client=client, api_key="chave-de-teste"
+                [(-8.0, -35.0), (-8.1, -35.1)],
+                client=client,
+                api_key='chave-de-teste',
             )
 
     result = asyncio.run(run())
@@ -402,30 +449,15 @@ def test_cota_excedida_retorna_estado_seguro_sem_pontos():
     assert result.sucesso is False
     assert result.pontos == []
     assert result.dados_consumo is None
-    assert "HTTP 429" in (result.mensagem or "")
-    assert "nao-expor" not in result.model_dump_json()
+    assert 'HTTP 429' in (result.mensagem or '')
+    assert 'nao-expor' not in result.model_dump_json()
 
 
 def test_falha_timeout():
     """5. Timeout na chamada ao Open-Elevation."""
     geometria = [(-8.0, -35.0), (-8.1, -35.1)]
-    transport = mock_open_elevation_transport(raise_exception=httpx.ReadTimeout("Timeout excedido"))
-
-    async def run():
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await obter_perfil_topografico(geometria, client=client)
-
-    res = asyncio.run(run())
-    assert res.sucesso is False
-    assert res.status == StatusAltimetria.INDISPONIVEL
-    assert "timeout" in (res.mensagem or "").lower()
-
-
-def test_falha_conexao():
-    """6. Falha de conexão/DNS com o Open-Elevation."""
-    geometria = [(-8.0, -35.0), (-8.1, -35.1)]
     transport = mock_open_elevation_transport(
-        raise_exception=httpx.ConnectError("Failed to establish a new connection")
+        raise_exception=httpx.ReadTimeout('Timeout excedido')
     )
 
     async def run():
@@ -435,13 +467,34 @@ def test_falha_conexao():
     res = asyncio.run(run())
     assert res.sucesso is False
     assert res.status == StatusAltimetria.INDISPONIVEL
-    assert "conexão" in (res.mensagem or "").lower()
+    assert 'timeout' in (res.mensagem or '').lower()
+
+
+def test_falha_conexao():
+    """6. Falha de conexão/DNS com o Open-Elevation."""
+    geometria = [(-8.0, -35.0), (-8.1, -35.1)]
+    transport = mock_open_elevation_transport(
+        raise_exception=httpx.ConnectError(
+            'Failed to establish a new connection'
+        )
+    )
+
+    async def run():
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await obter_perfil_topografico(geometria, client=client)
+
+    res = asyncio.run(run())
+    assert res.sucesso is False
+    assert res.status == StatusAltimetria.INDISPONIVEL
+    assert 'conexão' in (res.mensagem or '').lower()
 
 
 def test_falha_json_invalido():
     """7. Resposta do servidor não é JSON."""
     geometria = [(-8.0, -35.0), (-8.1, -35.1)]
-    transport = mock_open_elevation_transport(status_code=200, raw_text="<html>Gateway Error</html>")
+    transport = mock_open_elevation_transport(
+        status_code=200, raw_text='<html>Gateway Error</html>'
+    )
 
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
@@ -455,7 +508,9 @@ def test_falha_json_invalido():
 def test_falha_resposta_sem_campo_esperado():
     """8. Resposta sem campo 'results'."""
     geometria = [(-8.0, -35.0), (-8.1, -35.1)]
-    transport = mock_open_elevation_transport(status_code=200, raw_json={"data": []})
+    transport = mock_open_elevation_transport(
+        status_code=200, raw_json={'data': []}
+    )
 
     async def run():
         async with httpx.AsyncClient(transport=transport) as client:
@@ -472,7 +527,7 @@ def test_falha_quantidade_inesperada_de_resultados():
     # Enviou 3, provedor retornou apenas 2
     transport = mock_open_elevation_transport(
         status_code=200,
-        raw_json={"results": [{"elevation": 100.0}, {"elevation": 200.0}]},
+        raw_json={'results': [{'elevation': 100.0}, {'elevation': 200.0}]},
     )
 
     async def run():
@@ -482,7 +537,7 @@ def test_falha_quantidade_inesperada_de_resultados():
     res = asyncio.run(run())
     assert res.sucesso is False
     assert res.status == StatusAltimetria.ERRO_PROVEDOR
-    assert "divergência" in (res.mensagem or "").lower()
+    assert 'divergência' in (res.mensagem or '').lower()
 
 
 def test_falha_elevacoes_ausentes_ou_nao_finitas():
@@ -490,7 +545,7 @@ def test_falha_elevacoes_ausentes_ou_nao_finitas():
     geometria = [(-8.0, -35.0), (-8.1, -35.1)]
     transport = mock_open_elevation_transport(
         status_code=200,
-        raw_json={"results": [{"elevation": 100.0}, {"elevation": None}]},
+        raw_json={'results': [{'elevation': 100.0}, {'elevation': None}]},
     )
 
     async def run():
@@ -513,30 +568,49 @@ def test_matematica_ganho_e_perda_nao_negativos():
     distancias = [0.0, 1000.0, 2000.0]
     elevacoes = [500.0, 400.0, 300.0]
 
-    ind = calcular_indicadores_topograficos(amostras_pontos, distancias, elevacoes, limiar_ruido_m=0.0)
-    assert ind["ganho_elevacao_m"] >= 0.0
-    assert ind["perda_elevacao_m"] >= 0.0
-    assert ind["ganho_elevacao_m"] == 0.0
-    assert ind["perda_elevacao_m"] == 200.0
+    ind = calcular_indicadores_topograficos(
+        amostras_pontos, distancias, elevacoes, limiar_ruido_m=0.0
+    )
+    assert ind['ganho_elevacao_m'] >= 0.0
+    assert ind['perda_elevacao_m'] >= 0.0
+    assert ind['ganho_elevacao_m'] == 0.0
+    assert ind['perda_elevacao_m'] == 200.0
 
 
 def test_matematica_desnivel_liquido_e_diferenca():
     """Desnível líquido deve corresponder a (final - inicial)."""
-    amostras_pontos = [(-8.0, -35.0), (-8.1, -35.1), (-8.2, -35.2), (-8.3, -35.3)]
+    amostras_pontos = [
+        (-8.0, -35.0),
+        (-8.1, -35.1),
+        (-8.2, -35.2),
+        (-8.3, -35.3),
+    ]
     distancias = [0.0, 1000.0, 2000.0, 3000.0]
     elevacoes = [200.0, 450.0, 350.0, 600.0]
 
-    ind = calcular_indicadores_topograficos(amostras_pontos, distancias, elevacoes, limiar_ruido_m=0.0)
-    assert ind["desnivel_liquido_m"] == 400.0  # 600 - 200
-    assert ind["ganho_elevacao_m"] == 250.0 + 250.0  # 500m (200->450: +250; 350->600: +250)
-    assert ind["perda_elevacao_m"] == 100.0  # 100m (450->350: -100)
+    ind = calcular_indicadores_topograficos(
+        amostras_pontos, distancias, elevacoes, limiar_ruido_m=0.0
+    )
+    assert ind['desnivel_liquido_m'] == 400.0  # 600 - 200
+    assert (
+        ind['ganho_elevacao_m'] == 250.0 + 250.0
+    )  # 500m (200->450: +250; 350->600: +250)
+    assert ind['perda_elevacao_m'] == 100.0  # 100m (450->350: -100)
     # Com limiar 0: ganho - perda = desnivel_liquido
-    assert ind["ganho_elevacao_m"] - ind["perda_elevacao_m"] == ind["desnivel_liquido_m"]
+    assert (
+        ind['ganho_elevacao_m'] - ind['perda_elevacao_m']
+        == ind['desnivel_liquido_m']
+    )
 
 
 def test_matematica_politica_de_filtragem_de_ruido():
     """Pequenas variações abaixo do limiar não são acumuladas em ganho/perda."""
-    amostras_pontos = [(-8.0, -35.0), (-8.01, -35.01), (-8.02, -35.02), (-8.03, -35.03)]
+    amostras_pontos = [
+        (-8.0, -35.0),
+        (-8.01, -35.01),
+        (-8.02, -35.02),
+        (-8.03, -35.03),
+    ]
     distancias = [0.0, 100.0, 200.0, 300.0]
     # Oscilações de 1 metro (ruído SRTM)
     elevacoes = [100.0, 101.0, 100.0, 101.0]
@@ -545,17 +619,17 @@ def test_matematica_politica_de_filtragem_de_ruido():
     ind_filtrado = calcular_indicadores_topograficos(
         amostras_pontos, distancias, elevacoes, limiar_ruido_m=2.0
     )
-    assert ind_filtrado["ganho_elevacao_m"] == 0.0
-    assert ind_filtrado["perda_elevacao_m"] == 0.0
+    assert ind_filtrado['ganho_elevacao_m'] == 0.0
+    assert ind_filtrado['perda_elevacao_m'] == 0.0
     # O desnível líquido nunca é mascarado pela filtragem de ruído
-    assert ind_filtrado["desnivel_liquido_m"] == 1.0
+    assert ind_filtrado['desnivel_liquido_m'] == 1.0
 
     # Sem filtragem (limiar = 0.0), acumula o ruído
     ind_sem_filtro = calcular_indicadores_topograficos(
         amostras_pontos, distancias, elevacoes, limiar_ruido_m=0.0
     )
-    assert ind_sem_filtro["ganho_elevacao_m"] == 2.0
-    assert ind_sem_filtro["perda_elevacao_m"] == 1.0
+    assert ind_sem_filtro['ganho_elevacao_m'] == 2.0
+    assert ind_sem_filtro['perda_elevacao_m'] == 1.0
 
 
 def test_schema_to_info_resumo():

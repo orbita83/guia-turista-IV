@@ -11,8 +11,8 @@ from app.core.circuit_breaker import (
 
 @pytest.mark.asyncio
 async def test_circuito_abre_apos_falhas_consecutivas():
-    disjuntor = CircuitBreaker("teste", failure_threshold=2)
-    alternativa = {"estado": "indisponivel"}
+    disjuntor = CircuitBreaker('teste', failure_threshold=2)
+    alternativa = {'estado': 'indisponivel'}
 
     async def operacao_com_falha():
         return alternativa
@@ -21,7 +21,7 @@ async def test_circuito_abre_apos_falhas_consecutivas():
         resultado = await disjuntor.call(
             operacao_com_falha,
             fallback=alternativa,
-            is_failure=lambda valor: valor["estado"] == "indisponivel",
+            is_failure=lambda valor: valor['estado'] == 'indisponivel',
         )
         assert resultado == alternativa
 
@@ -30,8 +30,8 @@ async def test_circuito_abre_apos_falhas_consecutivas():
 
 @pytest.mark.asyncio
 async def test_circuito_aberto_retorna_alternativa_sem_chamar_servico():
-    disjuntor = CircuitBreaker("teste", failure_threshold=1)
-    alternativa = {"estado": "indisponivel"}
+    disjuntor = CircuitBreaker('teste', failure_threshold=1)
+    alternativa = {'estado': 'indisponivel'}
     chamada = False
 
     async def operacao_com_falha():
@@ -40,13 +40,13 @@ async def test_circuito_aberto_retorna_alternativa_sem_chamar_servico():
     await disjuntor.call(
         operacao_com_falha,
         fallback=alternativa,
-        is_failure=lambda valor: valor["estado"] == "indisponivel",
+        is_failure=lambda valor: valor['estado'] == 'indisponivel',
     )
 
     async def operacao():
         nonlocal chamada
         chamada = True
-        return {"estado": "ok"}
+        return {'estado': 'ok'}
 
     resultado = await disjuntor.call(
         operacao,
@@ -59,13 +59,13 @@ async def test_circuito_aberto_retorna_alternativa_sem_chamar_servico():
 
 @pytest.mark.asyncio
 async def test_sucesso_reinicia_contagem_de_falhas():
-    disjuntor = CircuitBreaker("teste", failure_threshold=2)
+    disjuntor = CircuitBreaker('teste', failure_threshold=2)
 
     async def operacao():
-        return "ok"
+        return 'ok'
 
-    await disjuntor.call(operacao, fallback="alternativa")
-    await disjuntor.call(operacao, fallback="alternativa")
+    await disjuntor.call(operacao, fallback='alternativa')
+    await disjuntor.call(operacao, fallback='alternativa')
 
     assert disjuntor.state == CircuitState.CLOSED
     assert disjuntor.failure_count == 0
@@ -74,7 +74,7 @@ async def test_sucesso_reinicia_contagem_de_falhas():
 @pytest.mark.asyncio
 async def test_circuito_se_recupera_apos_tempo_de_espera():
     disjuntor = CircuitBreaker(
-        "teste",
+        'teste',
         failure_threshold=1,
         recovery_timeout=0.01,
     )
@@ -106,12 +106,12 @@ async def test_circuito_se_recupera_apos_tempo_de_espera():
 
 @pytest.mark.asyncio
 async def test_excecao_original_e_preservada_sem_alternativa():
-    disjuntor = CircuitBreaker("teste", failure_threshold=1)
+    disjuntor = CircuitBreaker('teste', failure_threshold=1)
 
     async def operacao_com_falha():
-        raise RuntimeError("Erro original do serviço")
+        raise RuntimeError('Erro original do serviço')
 
-    with pytest.raises(RuntimeError, match="Erro original do serviço"):
+    with pytest.raises(RuntimeError, match='Erro original do serviço'):
         await disjuntor.call(operacao_com_falha)
 
     assert disjuntor.state == CircuitState.OPEN
@@ -120,11 +120,11 @@ async def test_excecao_original_e_preservada_sem_alternativa():
 @pytest.mark.asyncio
 async def test_apenas_uma_sonda_e_liberada_na_recuperacao():
     disjuntor = CircuitBreaker(
-        "teste",
+        'teste',
         failure_threshold=1,
         recovery_timeout=0.01,
     )
-    alternativa = "alternativa"
+    alternativa = 'alternativa'
 
     async def operacao_com_falha():
         return False
@@ -143,7 +143,7 @@ async def test_apenas_uma_sonda_e_liberada_na_recuperacao():
     async def operacao_de_teste():
         inicio.set()
         await liberar.wait()
-        return "recuperado"
+        return 'recuperado'
 
     primeira_chamada = asyncio.create_task(
         disjuntor.call(
@@ -163,46 +163,46 @@ async def test_apenas_uma_sonda_e_liberada_na_recuperacao():
 
     liberar.set()
 
-    assert await primeira_chamada == "recuperado"
+    assert await primeira_chamada == 'recuperado'
     assert disjuntor.state == CircuitState.CLOSED
 
 
 def test_rejeita_configuracoes_invalidas():
     with pytest.raises(ValueError):
-        CircuitBreaker("teste", failure_threshold=0)
+        CircuitBreaker('teste', failure_threshold=0)
 
     with pytest.raises(ValueError):
-        CircuitBreaker("teste", recovery_timeout=0)
+        CircuitBreaker('teste', recovery_timeout=0)
 
 
 @pytest.mark.asyncio
 async def test_circuito_aberto_sem_alternativa_gera_erro_especifico():
-    disjuntor = CircuitBreaker("teste", failure_threshold=1)
+    disjuntor = CircuitBreaker('teste', failure_threshold=1)
 
     async def operacao_com_falha():
-        raise RuntimeError("Falha do serviço")
+        raise RuntimeError('Falha do serviço')
 
     # A primeira chamada executa o serviço e preserva o erro original.
-    with pytest.raises(RuntimeError, match="Falha do serviço"):
+    with pytest.raises(RuntimeError, match='Falha do serviço'):
         await disjuntor.call(operacao_com_falha)
 
     # A segunda chamada encontra o circuito aberto e não tem alternativa.
-    with pytest.raises(CircuitOpenError, match="está aberto"):
+    with pytest.raises(CircuitOpenError, match='está aberto'):
         await disjuntor.call(operacao_com_falha)
 
 
 @pytest.mark.asyncio
 async def test_cancelamento_da_sonda_libera_nova_sonda():
     disjuntor = CircuitBreaker(
-        "teste",
+        'teste',
         failure_threshold=1,
         recovery_timeout=0.01,
     )
 
     async def operacao_com_falha():
-        raise RuntimeError("x")
+        raise RuntimeError('x')
 
-    await disjuntor.call(operacao_com_falha, fallback="alternativa")
+    await disjuntor.call(operacao_com_falha, fallback='alternativa')
     await asyncio.sleep(0.02)
 
     iniciou = asyncio.Event()
@@ -211,7 +211,7 @@ async def test_cancelamento_da_sonda_libera_nova_sonda():
         iniciou.set()
         await asyncio.sleep(10)
 
-    sonda = asyncio.create_task(disjuntor.call(operacao_lenta, fallback="alt"))
+    sonda = asyncio.create_task(disjuntor.call(operacao_lenta, fallback='alt'))
     await iniciou.wait()
     sonda.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -221,42 +221,44 @@ async def test_cancelamento_da_sonda_libera_nova_sonda():
     assert disjuntor.state == CircuitState.HALF_OPEN
 
     async def operacao_ok():
-        return "ok"
+        return 'ok'
 
-    assert await disjuntor.call(operacao_ok, fallback="alt") == "ok"
+    assert await disjuntor.call(operacao_ok, fallback='alt') == 'ok'
     assert disjuntor.state == CircuitState.CLOSED
 
 
 @pytest.mark.asyncio
 async def test_excecoes_com_alternativa_atingem_o_limite_e_abrem():
-    disjuntor = CircuitBreaker("teste", failure_threshold=2)
+    disjuntor = CircuitBreaker('teste', failure_threshold=2)
     chamadas = 0
 
     async def operacao_com_falha():
         nonlocal chamadas
         chamadas += 1
-        raise RuntimeError("x")
+        raise RuntimeError('x')
 
-    assert await disjuntor.call(operacao_com_falha, fallback="alt") == "alt"
-    assert await disjuntor.call(operacao_com_falha, fallback="alt") == "alt"
+    assert await disjuntor.call(operacao_com_falha, fallback='alt') == 'alt'
+    assert await disjuntor.call(operacao_com_falha, fallback='alt') == 'alt'
     assert disjuntor.state == CircuitState.OPEN
-    assert await disjuntor.call(operacao_com_falha, fallback="alt") == "alt"
+    assert await disjuntor.call(operacao_com_falha, fallback='alt') == 'alt'
     assert chamadas == 2  # a terceira chamada não chegou ao serviço
     assert disjuntor.total_fallbacks == 3
 
 
 @pytest.mark.asyncio
 async def test_is_failure_com_erro_conta_como_falha_do_servico():
-    disjuntor = CircuitBreaker("teste", failure_threshold=1)
+    disjuntor = CircuitBreaker('teste', failure_threshold=1)
 
     async def operacao():
-        return "ok"
+        return 'ok'
 
     def predicado_quebrado(_valor):
-        raise RuntimeError("bug no predicado")
+        raise RuntimeError('bug no predicado')
 
     assert (
-        await disjuntor.call(operacao, fallback="alt", is_failure=predicado_quebrado)
-        == "alt"
+        await disjuntor.call(
+            operacao, fallback='alt', is_failure=predicado_quebrado
+        )
+        == 'alt'
     )
     assert disjuntor.state == CircuitState.OPEN
