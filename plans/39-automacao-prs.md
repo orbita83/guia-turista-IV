@@ -24,3 +24,7 @@
 **Testes:** execução do workflow no próprio PR, conferindo labels e responsável.
 
 **Riscos e dúvidas:** a revisão automática só vale depois que o `CODEOWNERS` chegar à `development`; cada PR notifica quatro pessoas; PR de fork não é processado.
+
+### Emenda: fechamento de issues
+
+Pedida pelo desenvolvedor depois do plano aprovado: criar `.github/workflows/issue-closer.yml`, que fecha no merge em `development` as issues citadas com palavra de fechamento na descrição do PR, e atualizar a seção 7 do `CONTRIBUTING.md`.

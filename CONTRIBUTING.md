@@ -198,7 +198,7 @@ Closes #<issue>
 - Mantenha o PR pequeno: até cerca de 400 linhas, sem contar lockfile, migração e formatação.
 - É necessária uma aprovação de quem não escreveu o código.
 - Use merge commit, para preservar o histórico dos passos.
-- `Closes` só fecha a issue automaticamente no merge para a branch padrão. Feche-a manualmente após o merge em `development`.
+- No merge em `development`, um workflow fecha as issues citadas na descrição com `Closes #<issue>`, `Fixes` ou `Resolves`. Repita a palavra para cada issue.
 
 ### Quem revisa
 

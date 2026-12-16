@@ -1,0 +1,67 @@
+name: Fechar issues
+
+# O GitHub só fecha issues sozinho no merge para a branch padrão.
+on:
+  pull_request:
+    types: [closed]
+    branches: [development]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  fechar:
+    name: Fechar issues citadas
+    # PR de fork recebe token somente de leitura.
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fechar as issues com palavra de fechamento
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # A descrição vem do autor do PR: entra por variável, nunca no script.
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          IGNORED = r'<!--.*?-->|```.*?```|`[^`\n]*`'
+          KEYWORD = r'\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b:?[ \t]+#(\d+)\b'
+
+          repo = os.environ['REPO']
+          pr_number = os.environ['PR_NUMBER']
+          text = re.sub(IGNORED, ' ', os.environ['BODY'], flags=re.S)
+          numbers = sorted({int(n) for n in re.findall(KEYWORD, text, re.I)})
+
+          for number in numbers:
+              found = subprocess.run(
+                  ['gh', 'api', f'repos/{repo}/issues/{number}'],
+                  capture_output=True,
+                  encoding='utf-8',
+              )
+              if found.returncode != 0:
+                  print(f'#{number} não encontrada.')
+                  continue
+              issue = json.loads(found.stdout)
+              if 'pull_request' in issue or issue['state'] != 'open':
+                  print(f'#{number} ignorada.')
+                  continue
+              subprocess.run(
+                  ['gh', 'issue', 'close', str(number), '-R', repo,
+                   '--reason', 'completed', '--comment',
+                   f'Concluída pelo PR #{pr_number}, mesclado em development.'],
+                  check=True,
+              )
+              print(f'#{number} fechada.')
+
+          if not numbers:
+              print('Nenhuma palavra de fechamento na descrição.')
