@@ -1,0 +1,43 @@
+backend:
+  - changed-files:
+      - any-glob-to-any-file: 'app/backend/**'
+
+frontend:
+  - changed-files:
+      - any-glob-to-any-file: 'app/frontend/**'
+
+database:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/backend/migrations/**'
+          - 'app/backend/app/models/**'
+          - 'app/backend/app/repositories/**'
+          - 'app/backend/app/core/database.py'
+
+auth:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/backend/app/**/*auth*'
+          - 'app/backend/app/core/security.py'
+          - 'app/backend/tests/**/*auth*'
+
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/Dockerfile'
+          - '**/.dockerignore'
+          - '**/entrypoint.sh'
+          - 'compose.yaml'
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/backend/tests/**'
+          - 'app/frontend/**/*.test.{ts,tsx}'
+
+docs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docs/**'
+          - 'plans/**'
+          - '**/*.md'
