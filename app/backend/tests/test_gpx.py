@@ -3,8 +3,8 @@ from xml.etree import ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.dependencies import get_storage
 from app.core.storage import TripStorage
+from app.dependencies import get_storage
 from app.main import app
 from app.services.gpx import GPX_NAMESPACE, generate_gpx
 

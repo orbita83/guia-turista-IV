@@ -6,18 +6,18 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import suppress
-from datetime import UTC, datetime
+from http import HTTPStatus
 from time import perf_counter
 from typing import Any
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.core.config import get_settings
-from app.core.dependencies import get_current_user, get_storage
+from app.dependencies import CurrentUser, OptionalStorageDep, SettingsDep
 from app.schemas.streaming import GuideStreamRequest
 from app.services.guide import stream_guide_with_diagnostics
+from app.services.sessions import session_timing
 
 router = APIRouter(prefix='/api/v1/roteiros', tags=['roteiros'])
 _locks_guard = asyncio.Lock()
@@ -46,16 +46,7 @@ def _resolve_request_id(request: Request) -> str:
     return uuid.uuid4().hex
 
 
-def _resolve_user_trip_count(request: Request, user_id: str) -> int | None:
-    override = request.app.dependency_overrides.get(get_storage)
-    storage = None
-    if override is not None:
-        try:
-            storage = override()
-        except Exception:  # noqa: BLE001
-            storage = None
-    if storage is None:
-        storage = getattr(request.app.state, 'trip_storage', None)
+def _resolve_user_trip_count(storage: Any | None, user_id: str) -> int | None:
     if storage is not None:
         if hasattr(storage, 'count_for_user'):
             return storage.count_for_user(user_id)
@@ -64,33 +55,17 @@ def _resolve_user_trip_count(request: Request, user_id: str) -> int | None:
     return None
 
 
-def _resolve_session_timing(request: Request) -> tuple[str, float]:
-    now = time.time()
-    started_at = request.session.get('session_started_at')
-    if started_at is None:
-        started_at = now
-        request.session['session_started_at'] = started_at
-    try:
-        started_at_f = float(started_at)
-    except TypeError, ValueError:
-        started_at_f = now
-        request.session['session_started_at'] = started_at_f
-
-    iso = datetime.fromtimestamp(started_at_f, tz=UTC).isoformat()
-    duration_ms = max(0.0, round((now - started_at_f) * 1000, 2))
-    return iso, duration_ms
-
-
 def _telemetry_data(
     request: Request,
     user: dict[str, Any],
+    storage: Any | None,
     stage: str,
     started: float,
     request_id: str,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    started_at_iso, duration_ms = _resolve_session_timing(request)
-    trip_count = _resolve_user_trip_count(request, str(user.get('id', '')))
+    started_at_iso, duration_ms = session_timing(request.session)
+    trip_count = _resolve_user_trip_count(storage, str(user.get('id', '')))
     data: dict[str, Any] = {
         'stage': stage,
         'requestId': request_id,
@@ -118,9 +93,10 @@ def _telemetry_data(
 async def stream_guide(
     payload: GuideStreamRequest,
     request: Request,
-    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    user: CurrentUser,
+    storage: OptionalStorageDep,
+    settings: SettingsDep,
 ) -> StreamingResponse:
-    settings = get_settings()
     started = perf_counter()
     request_id = _resolve_request_id(request)
     context = payload.model_dump(exclude_none=True)
@@ -129,7 +105,7 @@ async def stream_guide(
         if key in _active_requests:
             _observe(request, 'conflict', started)
             raise HTTPException(
-                409,
+                HTTPStatus.CONFLICT,
                 'Já existe uma geração de guia em andamento para este destino.',
             )
         _active_requests.add(key)
@@ -148,7 +124,9 @@ async def stream_guide(
         # 1. Telemetria inicial emitida imediatamente no canal de conexão
         yield _frame(
             'telemetry',
-            _telemetry_data(request, user, 'connected', started, request_id),
+            _telemetry_data(
+                request, user, storage, 'connected', started, request_id
+            ),
         )
         try:
             while True:
@@ -190,7 +168,12 @@ async def stream_guide(
                     yield _frame(
                         'telemetry',
                         _telemetry_data(
-                            request, user, 'streaming', started, request_id
+                            request,
+                            user,
+                            storage,
+                            'streaming',
+                            started,
+                            request_id,
                         ),
                     )
                 elif event == 'done':
@@ -204,6 +187,7 @@ async def stream_guide(
                         _telemetry_data(
                             request,
                             user,
+                            storage,
                             'completed',
                             started,
                             request_id,
