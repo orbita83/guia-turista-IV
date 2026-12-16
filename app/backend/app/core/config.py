@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     session_cookie_samesite: Literal['lax', 'strict', 'none'] = 'lax'
     cors_origins: str = 'http://localhost:5173,http://localhost:3000'
+    database_url: str = (
+        'postgresql+psycopg://guia:guia@localhost:5433/guia_turista'
+    )
     trips_file: Path = BACKEND_ROOT / 'static' / 'data' / 'viagens.json'
     legacy_trips_file: Path = (
         REPOSITORY_ROOT / 'static' / 'data' / 'viagens.json'
@@ -64,6 +67,19 @@ class Settings(BaseSettings):
             )
         self.trips_file.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.legacy_trips_file, self.trips_file)
+
+    @field_validator('database_url', mode='before')
+    @classmethod
+    def normalize_database_url(cls, value: object) -> str:
+        """Normaliza o esquema da URL para o driver psycopg 3."""
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError('DATABASE_URL não pode ser vazia.')
+        url = value.strip()
+        if url.startswith('postgres://'):
+            return url.replace('postgres://', 'postgresql+psycopg://', 1)
+        if url.startswith('postgresql://'):
+            return url.replace('postgresql://', 'postgresql+psycopg://', 1)
+        return url
 
     @field_validator('gemini_timeout_seconds', mode='before')
     @classmethod

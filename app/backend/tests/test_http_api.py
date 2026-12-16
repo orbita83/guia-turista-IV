@@ -8,9 +8,10 @@ import httpx
 import pytest
 from fastapi import BackgroundTasks, Request
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.circuit_breaker import CircuitBreaker
-from app.core.dependencies import get_storage
+from app.core.dependencies import get_session_factory, get_storage
 from app.core.storage import TripStorage
 from app.main import app
 from app.schemas.trips import TripCreateRequest
@@ -917,7 +918,11 @@ def test_spoofed_user_header_does_not_authenticate(client: TestClient) -> None:
     assert response.status_code == 401
 
 
-def test_operational_endpoints_and_request_headers(client: TestClient) -> None:
+def test_operational_endpoints_and_request_headers(
+    client: TestClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     response = client.get(
         '/healthz', headers={'X-Request-ID': 'request-test-1'}
     )

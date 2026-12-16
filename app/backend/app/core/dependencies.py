@@ -5,6 +5,7 @@ from typing import Annotated, Any
 
 import httpx
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.circuit_breaker import CircuitBreaker
 
@@ -19,6 +20,13 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
             status_code=503, detail='Cliente HTTP indisponível.'
         )
     return client
+
+
+def get_session_factory(
+    request: Request,
+) -> async_sessionmaker[AsyncSession] | None:
+    """Obtém a fábrica de sessões do PostgreSQL armazenada no estado da API."""
+    return getattr(request.app.state, 'session_factory', None)
 
 
 def get_storage(request: Request) -> Any:

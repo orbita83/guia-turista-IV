@@ -329,7 +329,7 @@ mensagem geral segura; essa leitura não altera o contrato do servidor.
 | Método e caminho | Resposta | Estado |
 | --- | --- | --- |
 | `GET /healthz` | `{ status: "ok" }` | executável |
-| `GET /readyz` | `{ status: "ready" }` ou `503 { status: "unavailable" }` | verifica recursos locais do lifespan; não afirma saúde de provedores externos |
+| `GET /readyz` | `{ status: "ready" }` ou `503 { status: "unavailable" }` | verifica recursos locais do lifespan e conectividade com o PostgreSQL (`SELECT 1`); não afirma saúde de provedores externos |
 | `GET /metrics` | métricas HTTP, circuit breakers e ciclo SSE | executável; registro local ao processo |
 | `GET /circuits` | `{ circuit_breakers: [...] }` | diagnóstico dos circuitos |
 | `GET /docs`, `GET /redoc` | OpenAPI interativo | executável |
