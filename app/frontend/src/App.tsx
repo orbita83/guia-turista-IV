@@ -13,7 +13,7 @@ import { SessionHeader } from './components/SessionHeader';
 import type { AbaViagem, RotaAlternativa } from './types/domain';
 import { useViagem } from './hooks/useViagem';
 import { useMunicipios } from './hooks/useMunicipios';
-import { baixarGpxViagem } from './services/api';
+import { ApiError, baixarGpxViagem } from './services/api';
 import { geometriaValida } from './services/routeCalculator';
 
 export function App() {
@@ -48,10 +48,13 @@ export function App() {
     connectivity,
     copyTelemetryRequestId,
     dismissToast,
+    loginWithPassword,
+    registerWithPassword,
     loginWithGoogle,
     loginAsVisitor,
     restoreGoogleUser,
     logout,
+    handleUnauthorized,
     solicitarSugestoesGps,
     submitTrip,
     cancelTrip,
@@ -70,6 +73,17 @@ export function App() {
   const alternativaAtiva = routeSelection.kind === 'backend' ? routeSelection.alternative : null;
   const rotasValidas = activeTrip?.rotas?.filter((rota) => geometriaValida(rota.coordenadas)) ?? [];
   const rotaAtiva = rotasValidas.find((rota) => rota.id === rotaAtivaId) ?? rotasValidas[0];
+
+  const handleGpxDownload = async (tripId: string, alternative: number) => {
+    try {
+      await baixarGpxViagem(tripId, alternative);
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 401) {
+        handleUnauthorized();
+      }
+      throw error;
+    }
+  };
 
   return (
     <div className="app-shell">
@@ -116,7 +130,7 @@ export function App() {
                       onGpxDownload={
                         rotaAtiva
                           ? undefined
-                          : () => baixarGpxViagem(activeTrip.id, alternativaAtiva ?? -1)
+                          : () => handleGpxDownload(activeTrip.id, alternativaAtiva ?? -1)
                       }
                       rotaAtiva={rotaAtiva}
                       alternativaAtiva={
@@ -163,6 +177,7 @@ export function App() {
                           viagem={activeTrip}
                           formParams={activeTripForm}
                           onStreamTelemetry={updateStreamSession}
+                          onUnauthorized={handleUnauthorized}
                           visitPersistenceStatus={visitPersistenceByTrip[activeTrip.id]}
                           visitasIds={
                             visitasPorViagem[activeTrip.id] ??
@@ -208,6 +223,8 @@ export function App() {
             isBusy={sessionLoading}
             onGoogleCredential={loginWithGoogle}
             onVisitorLogin={loginAsVisitor}
+            onPasswordLogin={loginWithPassword}
+            onRegister={registerWithPassword}
           />
         )}
       </main>

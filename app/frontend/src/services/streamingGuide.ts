@@ -1,6 +1,6 @@
-import type { GuiaStreamPayload, StreamTelemetryUpdate } from '../types/domain';
+import type { GuiaStreamPayload, StreamTelemetryUpdate, TipoUsuario } from '../types/domain';
 import { API_BASE_URL } from '../config';
-import { parseRequestId } from './api';
+import { ApiError, parseRequestId } from './api';
 import { formatSessionStartedAt, unavailableValue } from './telemetry';
 
 export interface StreamingCallbacks {
@@ -156,6 +156,12 @@ async function executarFallbackProgressivo(
   }
 }
 
+function parseSessionKind(kind: unknown, persistence: unknown): TipoUsuario | null {
+  if ((kind === 'google' || kind === 'local') && persistence === 'permanente') return kind;
+  if (kind === 'visitante' && persistence === 'temporaria') return 'visitante';
+  return null;
+}
+
 /**
  * Consome SSE com confirmação explícita de término. A animação legada só é usada
  * em 404/501 ou falha de rede antes de receber uma resposta HTTP.
@@ -193,6 +199,10 @@ export async function streamGuiaTuristico(
   if ((response.status === 404 || response.status === 501) && options?.fallbackText) {
     callbacks.onMode?.('fallback');
     await executarFallbackProgressivo(options.fallbackText, callbacks, options);
+    return;
+  }
+  if (response.status === 401) {
+    callbacks.onError(new ApiError('Sua sessão expirou. Entre novamente para continuar.', 401));
     return;
   }
   if (!response.ok) {
@@ -261,6 +271,8 @@ export async function streamGuiaTuristico(
               ? (event.data.diagnostico_ia as Record<string, unknown>)
               : undefined;
 
+          const sessionKind = parseSessionKind(sessionPayload?.kind, sessionPayload?.persistence);
+
           callbacks.onTelemetry?.({
             stage: event.data.stage === 'connected' ? 'connected' : 'streaming',
             requestId: remoteReqId.available ? remoteReqId : requestIdHeader,
@@ -273,10 +285,7 @@ export async function streamGuiaTuristico(
               sessionPayload.userId.trim() &&
               typeof sessionPayload.displayName === 'string' &&
               sessionPayload.displayName.trim() &&
-              (sessionPayload.kind === 'google' || sessionPayload.kind === 'visitante') &&
-              ((sessionPayload.kind === 'google' && sessionPayload.persistence === 'permanente') ||
-                (sessionPayload.kind === 'visitante' &&
-                  sessionPayload.persistence === 'temporaria'))
+              sessionKind !== null
                 ? {
                     userId:
                       typeof sessionPayload.userId === 'string' ? sessionPayload.userId : undefined,
@@ -284,9 +293,8 @@ export async function streamGuiaTuristico(
                       typeof sessionPayload.displayName === 'string'
                         ? sessionPayload.displayName
                         : 'Viajante',
-                    kind: sessionPayload.kind === 'google' ? 'google' : 'visitante',
-                    persistence:
-                      sessionPayload.persistence === 'permanente' ? 'permanente' : 'temporaria',
+                    kind: sessionKind,
+                    persistence: sessionKind === 'visitante' ? 'temporaria' : 'permanente',
                     sessionStartedAt: formatSessionStartedAt(
                       typeof sessionStarted === 'string' ? sessionStarted : undefined,
                     ),

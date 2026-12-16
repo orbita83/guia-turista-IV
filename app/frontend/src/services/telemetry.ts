@@ -178,10 +178,17 @@ export function sessionSummary(
       ? { available: true, value: timing.sessionDurationMs }
       : unavailableValue();
 
+  const defaultName =
+    usuario.tipo === 'google'
+      ? 'Conta Google'
+      : usuario.tipo === 'local'
+        ? 'Conta Local'
+        : 'Visitante';
+
   return {
-    displayName: usuario.nome.trim() || (usuario.tipo === 'google' ? 'Conta Google' : 'Visitante'),
+    displayName: usuario.nome.trim() || defaultName,
     kind: usuario.tipo,
-    persistence: usuario.tipo === 'google' ? 'permanente' : 'temporaria',
+    persistence: usuario.tipo === 'visitante' ? 'temporaria' : 'permanente',
     sessionStartedAt: startedAt,
     sessionDuration: duration,
     userTripCount: Math.max(0, Math.trunc(userTripCount)),

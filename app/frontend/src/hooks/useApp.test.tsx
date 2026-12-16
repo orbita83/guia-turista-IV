@@ -1,15 +1,19 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import type { PlanTripResponse } from '../services/api';
+import { ApiError, type PlanTripResponse } from '../services/api';
 import { SAVED_GOOGLE_USER_KEY } from '../services/savedGoogleUser';
 import { available, unavailable } from '../test/telemetryFixtures';
 import { useApp } from './useApp';
+import { PostRegisterLoginError } from './useAuth';
 
 const api = vi.hoisted(() => ({
   carregarSessao: vi.fn(),
   listarViagens: vi.fn(),
   criarViagem: vi.fn(),
+  cadastrarUsuario: vi.fn(),
+  entrarComSenha: vi.fn(),
+  renovarSessao: vi.fn(),
   autenticarComGoogle: vi.fn(),
   restaurarGoogle: vi.fn(),
   entrarComoVisitante: vi.fn(),
@@ -706,5 +710,138 @@ describe('useApp GPS suggestions', () => {
       await current;
     });
     expect(result.current.visitasPorViagem['trip-1']).toEqual(['a']);
+  });
+});
+
+describe('useApp autenticação local, renovação e 401', () => {
+  const localUser = {
+    id: 'local-1',
+    nome: 'Ana Silva',
+    email: 'ana@example.com',
+    foto: '',
+    tipo: 'local' as const,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    api.carregarSessao.mockResolvedValue({ usuario: null, google_client_id: '', ufs: ['PE'] });
+    api.listarViagens.mockResolvedValue({ viagens: [] });
+    api.verificarSaudeApi.mockResolvedValue(true);
+    api.obterTelemetriaOperacional.mockResolvedValue({ uptimeSeconds: 10, totalPersistedTrips: 0 });
+  });
+
+  it('cadastra, autentica automaticamente e carrega a sessão local sem gravar token', async () => {
+    api.cadastrarUsuario.mockResolvedValue(localUser);
+    api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 1800 });
+    api.carregarSessao
+      .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+      .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+    api.listarViagens.mockResolvedValue({ viagens: [viagem] });
+
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.registerWithPassword({
+        nome: 'Ana Silva',
+        email: 'ana@example.com',
+        senha: 'segredo-seguro',
+      });
+    });
+
+    expect(api.cadastrarUsuario).toHaveBeenCalledWith({
+      nome: 'Ana Silva',
+      email: 'ana@example.com',
+      senha: 'segredo-seguro',
+    });
+    expect(api.entrarComSenha).toHaveBeenCalledWith({
+      email: 'ana@example.com',
+      senha: 'segredo-seguro',
+    });
+    expect(result.current.data.usuario).toEqual(localUser);
+    expect(result.current.data.viagens).toEqual([viagem]);
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('sinaliza PostRegisterLoginError se o login automático falhar após cadastro', async () => {
+    api.cadastrarUsuario.mockResolvedValue(localUser);
+    api.entrarComSenha.mockRejectedValueOnce(new ApiError('Serviço indisponível', 503));
+
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await expect(
+      act(async () => {
+        await result.current.registerWithPassword({
+          nome: 'Ana Silva',
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      }),
+    ).rejects.toBeInstanceOf(PostRegisterLoginError);
+  });
+
+  it('renova sessão proativamente antes do vencimento e encerra ao receber 401', async () => {
+    vi.useFakeTimers();
+    try {
+      api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 60 });
+      api.carregarSessao
+        .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+        .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+      api.renovarSessao
+        .mockResolvedValueOnce({ expiresInSeconds: 60 })
+        .mockRejectedValueOnce(new ApiError('Token expirado', 401));
+
+      const { result } = renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.loginWithPassword({
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      });
+      expect(result.current.data.usuario).toEqual(localUser);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(47_999);
+      });
+      expect(api.renovarSessao).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(48_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+      expect(result.current.data.usuario).toBeNull();
+      expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Sua sessão expirou/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('volta para entrada com aviso ao receber 401 em operação autenticada', async () => {
+    api.carregarSessao.mockResolvedValue({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+    api.criarViagem.mockRejectedValueOnce(new ApiError('Não autorizado', 401));
+
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.submitTrip(form);
+    });
+
+    expect(result.current.data.usuario).toBeNull();
+    expect(result.current.data.viagens).toEqual([]);
+    expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Sua sessão expirou/);
   });
 });

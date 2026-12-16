@@ -244,7 +244,7 @@ describe('TelemetriaCard', () => {
       },
     });
 
-    render(
+    const { rerender } = render(
       <TelemetriaCard
         state={settledTelemetryFixture(snapshot)}
         apiHealthStatus="online"
@@ -263,5 +263,21 @@ describe('TelemetriaCard', () => {
     expect(screen.getByText('Conectividade do navegador').nextElementSibling).toHaveTextContent(
       'Online (indício do navegador)',
     );
+
+    const localSnapshot = telemetrySnapshotFixture({
+      session: {
+        ...snapshot.session,
+        kind: 'local',
+        persistence: 'permanente',
+      },
+    });
+    rerender(
+      <TelemetriaCard
+        state={settledTelemetryFixture(localSnapshot)}
+        apiHealthStatus="online"
+        onCopyRequestId={vi.fn(async () => true)}
+      />,
+    );
+    expect(screen.getByText('Permanente (conta local)')).toBeInTheDocument();
   });
 });

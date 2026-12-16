@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import type { Viagem } from '../types/domain';
-import { connectionQualityLabel, formatSessionDuration, providerDiagnostics } from './telemetry';
+import {
+  connectionQualityLabel,
+  formatSessionDuration,
+  providerDiagnostics,
+  sessionSummary,
+} from './telemetry';
 
 const baseTrip: Viagem = {
   id: 'trip-1',
@@ -141,5 +146,18 @@ describe('connectionQualityLabel', () => {
         networkType: { available: false, reason: 'missing' },
       }),
     ).toBe('500 ms (Elevada)');
+  });
+});
+
+describe('sessionSummary', () => {
+  it('classifica conta local como permanente e usa fallback adequado', () => {
+    expect(
+      sessionSummary({ id: '1', nome: '  ', email: 'a@b.com', foto: '', tipo: 'local' }, 2),
+    ).toMatchObject({
+      displayName: 'Conta Local',
+      kind: 'local',
+      persistence: 'permanente',
+      userTripCount: 2,
+    });
   });
 });
