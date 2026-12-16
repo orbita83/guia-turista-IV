@@ -2,19 +2,14 @@ import logging
 import math
 import time
 import uuid
-from datetime import UTC, datetime
-from typing import Annotated, Any
+from http import HTTPStatus
+from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 
-from app.core.config import get_settings
-from app.core.dependencies import (
-    VISITOR_TTL_SECONDS,
-    get_http_client,
-    get_storage,
-)
 from app.core.operational import operational_snapshot
+from app.dependencies import HttpClientDep, SettingsDep, StorageDep
 from app.schemas.auth import (
     GoogleLoginRequest,
     OperationalTelemetry,
@@ -23,6 +18,11 @@ from app.schemas.auth import (
     UserResponse,
 )
 from app.services.integrations import verify_google_token
+from app.services.sessions import (
+    SESSION_STARTED_AT,
+    VISITOR_TTL_SECONDS,
+    session_timing,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/v1/auth', tags=['autenticação'])
@@ -72,27 +72,7 @@ def _start_session(
     storage.register_session(session_id, str(user['id']), str(user['tipo']))
     request.session['session_id'] = session_id
     request.session['usuario'] = user
-    request.session['session_started_at'] = time.time()
-
-
-def _session_timing(request: Request) -> tuple[str | None, float | None]:
-    started_at = request.session.get('session_started_at')
-    now = time.time()
-    if started_at is None:
-        if request.session.get('usuario'):
-            started_at = now
-            request.session['session_started_at'] = started_at
-        else:
-            return None, None
-    try:
-        started_at_f = float(started_at)
-    except TypeError, ValueError:
-        started_at_f = now
-        request.session['session_started_at'] = started_at_f
-
-    iso = datetime.fromtimestamp(started_at_f, tz=UTC).isoformat()
-    duration_ms = max(0.0, round((now - started_at_f) * 1000, 2))
-    return iso, duration_ms
+    request.session[SESSION_STARTED_AT] = time.time()
 
 
 def _user_response(data: dict[str, Any]) -> User:
@@ -107,7 +87,7 @@ def _user_response(data: dict[str, Any]) -> User:
 
 @router.get('/session', response_model=SessionResponse)
 def get_session(
-    request: Request, storage: Annotated[Any, Depends(get_storage)]
+    request: Request, storage: StorageDep, settings: SettingsDep
 ) -> SessionResponse:
     user = request.session.get('usuario')
     if isinstance(user, dict) and not _session_is_active(request, storage):
@@ -122,9 +102,10 @@ def get_session(
             storage.forget_visitor(str(user.get('id', '')))
             request.session.clear()
             user = None
-    settings = get_settings()
     session_started_at, session_duration_ms = (
-        _session_timing(request) if isinstance(user, dict) else (None, None)
+        session_timing(request.session)
+        if isinstance(user, dict)
+        else (None, None)
     )
     operational = None
     if isinstance(user, dict):
@@ -162,10 +143,10 @@ def get_session(
 async def login_google(
     payload: GoogleLoginRequest,
     request: Request,
-    client: httpx.AsyncClient = Depends(get_http_client),  # noqa: B008
-    storage: Any = Depends(get_storage),  # noqa: B008
+    client: HttpClientDep,
+    storage: StorageDep,
+    settings: SettingsDep,
 ) -> UserResponse:
-    settings = get_settings()
     try:
         profile = await verify_google_token(
             client,
@@ -179,13 +160,14 @@ async def login_google(
         profile = None
     if not isinstance(profile, dict):
         raise HTTPException(
-            status_code=401, detail='Credencial Google inválida.'
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Credencial Google inválida.',
         )
 
     user_id = str(profile.get('sub') or profile.get('id') or '').strip()
     if not user_id:
         raise HTTPException(
-            status_code=401,
+            status_code=HTTPStatus.UNAUTHORIZED,
             detail='A credencial Google não contém uma identidade válida.',
         )
     user = {
@@ -199,7 +181,7 @@ async def login_google(
     _revoke_session(request, storage)
     request.session.clear()
     _start_session(request, storage, user)
-    started, _ = _session_timing(request)
+    started, _ = session_timing(request.session)
     return UserResponse(
         usuario=_user_response(user),
         session_started_at=started,
@@ -208,10 +190,7 @@ async def login_google(
 
 
 @router.post('/visitor', response_model=UserResponse)
-def login_visitor(
-    request: Request,
-    storage: Any = Depends(get_storage),  # noqa: B008
-) -> UserResponse:
+def login_visitor(request: Request, storage: StorageDep) -> UserResponse:
     visitor_id = f'visitante_{uuid.uuid4().hex[:8]}'
     current_user = request.session.get('usuario')
     if not _session_is_active(request, storage) or not storage.consume_session(
@@ -262,7 +241,7 @@ def login_visitor(
     if preserved_user is not None and preserved_expiration is not None:
         request.session[PRESERVED_GOOGLE_USER] = preserved_user
         request.session[PRESERVED_GOOGLE_EXPIRATION] = preserved_expiration
-    started, _ = _session_timing(request)
+    started, _ = session_timing(request.session)
     return UserResponse(
         usuario=_user_response(user),
         session_started_at=started,
@@ -271,10 +250,7 @@ def login_visitor(
 
 
 @router.post('/restore-google', response_model=UserResponse)
-def restore_google_user(
-    request: Request,
-    storage: Any = Depends(get_storage),  # noqa: B008
-) -> UserResponse:
+def restore_google_user(request: Request, storage: StorageDep) -> UserResponse:
     visitor = request.session.get('usuario')
     visitor_expiration = _session_expiration(
         request.session.get('visitor_expires_at')
@@ -291,7 +267,8 @@ def restore_google_user(
             storage.forget_visitor(str(visitor.get('id', '')))
             request.session.clear()
         raise HTTPException(
-            status_code=401, detail='Sessão de visitante inválida.'
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Sessão de visitante inválida.',
         )
 
     preserved_user = request.session.get(PRESERVED_GOOGLE_USER)
@@ -308,7 +285,7 @@ def restore_google_user(
         request.session.pop(PRESERVED_GOOGLE_USER, None)
         request.session.pop(PRESERVED_GOOGLE_EXPIRATION, None)
         raise HTTPException(
-            status_code=401,
+            status_code=HTTPStatus.UNAUTHORIZED,
             detail='Não há uma sessão Google válida para restaurar.',
         )
 
@@ -322,12 +299,13 @@ def restore_google_user(
         session_id, str(visitor['id']), 'visitante'
     ):
         raise HTTPException(
-            status_code=401, detail='Sessão de visitante encerrada.'
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Sessão de visitante encerrada.',
         )
     storage.forget_visitor(str(visitor.get('id', '')))
     request.session.clear()
     _start_session(request, storage, google_user)
-    started, _ = _session_timing(request)
+    started, _ = session_timing(request.session)
     return UserResponse(
         usuario=_user_response(google_user),
         session_started_at=started,
@@ -335,9 +313,9 @@ def restore_google_user(
     )
 
 
-@router.post('/logout', status_code=204)
-def logout(request: Request, storage: Any = Depends(get_storage)) -> Response:  # noqa: B008
+@router.post('/logout', status_code=HTTPStatus.NO_CONTENT)
+def logout(request: Request, storage: StorageDep) -> Response:
     _forget_active_visitor(request, storage)
     _revoke_session(request, storage)
     request.session.clear()
-    return Response(status_code=204)
+    return Response(status_code=HTTPStatus.NO_CONTENT)

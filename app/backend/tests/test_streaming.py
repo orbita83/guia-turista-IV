@@ -9,7 +9,8 @@ import pytest
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.core.dependencies import get_current_user
+from app.core.config import get_settings
+from app.dependencies import get_current_user
 from app.routers import streaming
 from app.services import guide
 
@@ -179,10 +180,8 @@ async def test_stream_authentication_validation_and_no_trip_write(monkeypatch):
             )
         ).status_code == 401
     app = create_test_app()
-    monkeypatch.setattr(
-        streaming,
-        'get_settings',
-        lambda: SimpleNamespace(gemini_api_key='', gemini_timeout_seconds=1),
+    app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
+        gemini_api_key='', gemini_timeout_seconds=1
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url='http://test'
@@ -327,18 +326,14 @@ async def test_uvicorn_delivers_fragment_before_completion_and_releases_on_disco
 
     provider = GatedProvider([])
     install_provider(monkeypatch, provider)
-    monkeypatch.setattr(
-        streaming,
-        'get_settings',
-        lambda: SimpleNamespace(
-            gemini_api_key='key', gemini_timeout_seconds=5
-        ),
-    )
     from app import main
 
     app = main.app
     previous_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_current_user] = lambda: {'id': 'tcp-user'}
+    app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
+        gemini_api_key='key', gemini_timeout_seconds=5
+    )
     monkeypatch.setattr(app.state, 'circuit_breakers', {}, raising=False)
     monkeypatch.setattr(
         app.state, 'stream_observer', main.STREAM_METRICS, raising=False
@@ -455,14 +450,12 @@ async def test_metrics_record_fallback_and_safe_failure(monkeypatch):
     app = main.app
     previous = app.dependency_overrides.copy()
     app.dependency_overrides[get_current_user] = lambda: {'id': 'metric-user'}
+    app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
+        gemini_api_key='', gemini_timeout_seconds=1
+    )
     monkeypatch.setattr(app.state, 'circuit_breakers', {}, raising=False)
     monkeypatch.setattr(
         app.state, 'stream_observer', main.STREAM_METRICS, raising=False
-    )
-    monkeypatch.setattr(
-        streaming,
-        'get_settings',
-        lambda: SimpleNamespace(gemini_api_key='', gemini_timeout_seconds=1),
     )
     try:
         async with httpx.AsyncClient(
@@ -509,16 +502,14 @@ def test_real_visitor_cookie_can_stream_without_creating_trip(
     from fastapi.testclient import TestClient
 
     from app import main
-    from app.core.dependencies import get_storage
     from app.core.storage import TripStorage
+    from app.dependencies import get_storage
 
     storage = TripStorage(tmp_path / 'trips.json')
     previous = main.app.dependency_overrides.copy()
     main.app.dependency_overrides[get_storage] = lambda: storage
-    monkeypatch.setattr(
-        streaming,
-        'get_settings',
-        lambda: SimpleNamespace(gemini_api_key='', gemini_timeout_seconds=1),
+    main.app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
+        gemini_api_key='', gemini_timeout_seconds=1
     )
     try:
         with TestClient(main.app) as client:
@@ -654,14 +645,10 @@ async def test_stream_emits_telemetry_events_with_session_and_request_id(
 ):
     provider = FakeProvider([VALID[:30], VALID[30:]])
     install_provider(monkeypatch, provider)
-    monkeypatch.setattr(
-        streaming,
-        'get_settings',
-        lambda: SimpleNamespace(
-            gemini_api_key='key', gemini_timeout_seconds=2
-        ),
-    )
     app = create_test_app()
+    app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
+        gemini_api_key='key', gemini_timeout_seconds=2
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url='http://test'
     ) as client:

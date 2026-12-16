@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator, MutableMapping
 from typing import Any
 
@@ -11,8 +12,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.circuit_breaker import CircuitBreaker
-from app.core.dependencies import get_session_factory, get_storage
+from app.core.config import get_settings
 from app.core.storage import TripStorage
+from app.dependencies import get_session_factory, get_storage
 from app.main import app
 from app.schemas.trips import TripCreateRequest
 
@@ -113,7 +115,7 @@ def test_fluxo_integrado_planejamento_guia_visitas_e_isolamento(
 ) -> None:
     import app.services.trips as services
     from app.core.config import get_settings
-    from app.core.dependencies import get_http_client
+    from app.dependencies import get_http_client
 
     async def geocode(_client, city, state, _states):
         return (-8.0, -34.0, f'{city} - {state}')
@@ -235,7 +237,7 @@ def test_planejamento_integra_geometria_osrm_no_contrato(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import app.services.trips as services
-    from app.core.dependencies import get_http_client
+    from app.dependencies import get_http_client
 
     async def fake_geocode(client, city, state, states):
         return (-8.0, -34.0, city)
@@ -735,6 +737,7 @@ async def test_client_disconnect_cancels_planning_before_persistence(
                 client=client,
                 storage=storage,
                 circuit_breakers=breakers,
+                settings=get_settings(),
             )
         )
         await started.wait()
@@ -751,7 +754,7 @@ async def test_client_disconnect_cancels_planning_before_persistence(
 async def test_client_disconnect_through_asgi_middleware_cancels_planning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.core.dependencies import (
+    from app.dependencies import (
         get_circuit_breakers,
         get_current_user,
         get_http_client,
@@ -898,6 +901,7 @@ async def test_external_route_cancellation_cleans_planning_and_disconnect_tasks(
                 client=client,
                 storage=object(),
                 circuit_breakers=breakers,
+                settings=get_settings(),
             )
         )
         await asyncio.wait_for(started.wait(), timeout=1)
@@ -1336,6 +1340,29 @@ def test_json_export_preserves_metadata_and_only_exposes_active_user(
         exported['usuarios']['google-user-1']['roteiros'][0]['id'] == 'trip-a'
     )
     assert 'google-user-2' not in response.text
+
+
+def test_json_export_preserva_campos_legados_sem_acrescentar_campos(
+    client: TestClient, storage: TripStorage
+) -> None:
+    storage.path.write_text(
+        json.dumps({'campo_legado': 'mantido', 'usuarios': {}}),
+        encoding='utf-8',
+    )
+    visitor = client.post('/api/v1/auth/visitor').json()['usuario']
+
+    response = client.get('/api/v1/roteiros/minhas-viagens/json')
+
+    assert response.status_code == 200
+    exported = response.json()
+    assert set(exported) == {
+        'campo_legado',
+        'usuarios',
+        'total_usuarios',
+        'total_roteiros',
+    }
+    assert exported['campo_legado'] == 'mantido'
+    assert exported['usuarios'][visitor['id']]['roteiros'] == []
 
 
 def test_plan_trip_empty_city_returns_validation_error(
