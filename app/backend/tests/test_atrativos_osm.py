@@ -12,7 +12,8 @@ async def test_consulta_municipal_separa_atrativos_e_restaurantes() -> None:
         query = request.content.decode()
         assert 'Abaiara' in query
         assert 'Cear%C3%A1' in query or 'Ceará' in query
-        assert 'admin_level' in query and 'area.municipio' in query
+        assert 'admin_level' in query
+        assert 'area.municipio' in query
         return httpx.Response(
             200,
             json={

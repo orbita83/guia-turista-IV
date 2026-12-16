@@ -62,7 +62,8 @@ def test_generate_gpx_11_uses_real_geometry_waypoints_elevation_and_escapes_text
     elevation = document.find(
         f'.//{{{GPX_NAMESPACE}}}trkpt/{{{GPX_NAMESPACE}}}ele'
     )
-    assert elevation is not None and elevation.text == '12.5'
+    assert elevation is not None
+    assert elevation.text == '12.5'
     names = [
         node.text
         for node in document.findall(

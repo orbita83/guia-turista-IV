@@ -90,7 +90,8 @@ def test_http_client_is_closed_when_startup_fails(
     ):
         pass
 
-    assert created and created[0].is_closed
+    assert created
+    assert created[0].is_closed
 
 
 def test_http_client_is_closed_after_successful_lifespan() -> None:

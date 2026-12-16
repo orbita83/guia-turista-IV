@@ -70,7 +70,8 @@ async def test_provider_streams_chunks_before_done_and_closes(monkeypatch):
     assert rest[-1][0] == 'done'
     assert rest[-1][1]['text'] == VALID
     assert rest[-1][1]['diagnostico_ia']['fallback_utilizado'] is False
-    assert provider.closed and provider.stream_closed
+    assert provider.closed
+    assert provider.stream_closed
 
 
 @pytest.mark.asyncio
@@ -98,7 +99,8 @@ async def test_provider_failure_replaces_partial_text_and_finishes(
     assert events[1][1]['text'] == guide._fallback_guide('Recife')
     assert events[-1][1]['diagnostico_ia']['motivo'] == reason
     assert 'secret-key' not in json.dumps(events)
-    assert provider.closed and provider.stream_closed
+    assert provider.closed
+    assert provider.stream_closed
 
 
 @pytest.mark.asyncio
@@ -134,7 +136,8 @@ async def test_cancelling_provider_while_waiting_closes_stream_and_client(
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert provider.closed and provider.stream_closed
+    assert provider.closed
+    assert provider.stream_closed
 
 
 @pytest.mark.asyncio
@@ -148,7 +151,8 @@ async def test_provider_deadline_replaces_without_hanging(monkeypatch):
         )
     ]
     assert events[-1][1]['diagnostico_ia']['motivo'] == 'timeout'
-    assert provider.closed and provider.stream_closed
+    assert provider.closed
+    assert provider.stream_closed
 
 
 def create_test_app(user_override=True):
@@ -404,7 +408,8 @@ async def test_uvicorn_delivers_fragment_before_completion_and_releases_on_disco
             async with asyncio.timeout(1):
                 while streaming._active_requests:
                     await asyncio.sleep(0.01)
-            assert provider.closed and provider.stream_closed
+            assert provider.closed
+            assert provider.stream_closed
             after = metric_values((await client.get('/metrics')).text)
             assert after['guia_stream_active'] == 0
             assert (
@@ -615,7 +620,8 @@ async def test_deadline_survives_separate_tasks_for_each_fragment(monkeypatch):
     final = await asyncio.create_task(anext(stream))
     assert final[1]['diagnostico_ia']['motivo'] == 'timeout'
     await stream.aclose()
-    assert provider.closed and provider.stream_closed
+    assert provider.closed
+    assert provider.stream_closed
 
 
 @pytest.mark.asyncio
@@ -638,7 +644,8 @@ async def test_invalid_or_excessive_content_is_replaced_by_contingency(
     assert events[-2][0] == 'replace'
     assert events[-1][1]['text'] == guide._fallback_guide('Recife')
     assert events[-1][1]['diagnostico_ia']['motivo'] == 'resposta_inadequada'
-    assert provider.closed and provider.stream_closed
+    assert provider.closed
+    assert provider.stream_closed
 
 
 @pytest.mark.asyncio

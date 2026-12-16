@@ -4,11 +4,13 @@ import asyncio
 from contextvars import ContextVar
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
+import httpx
 import pytest
 
 from app.core.circuit_breaker import CircuitBreaker
+from app.core.storage import TripStorage
 from app.services import trips
 
 
@@ -104,8 +106,8 @@ async def plan(
         trip = await trips.plan_trip(
             form,
             {'id': 'visitor', 'tipo': 'visitante'},
-            client=object(),
-            storage=SimpleNamespace(add_for_user=save),
+            client=cast(httpx.AsyncClient, object()),
+            storage=cast(TripStorage, SimpleNamespace(add_for_user=save)),
             states={},  # type: ignore[arg-type]
             gemini_api_key=guide_seconds,
             gemini_timeout_seconds=60,
@@ -173,7 +175,7 @@ async def test_destino_recebe_apenas_locais_proprios_e_complementa_catalogo(
                 'destino_uf': 'CE',
             },
             {'id': 'visitor', 'tipo': 'visitante'},
-            client=object(),
+            client=cast(httpx.AsyncClient, object()),
             storage=SimpleNamespace(add_for_user=lambda *_: None),  # type: ignore[arg-type]
             states={'CE': 'Ceará'},
             gemini_api_key='',

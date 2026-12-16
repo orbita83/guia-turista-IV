@@ -252,7 +252,8 @@ def test_planejamento_integra_geometria_osrm_no_contrato(
         assert context['duracao_dias'] == 3
         assert context['perfis'] == ['cultural']
         assert context['clima']['temperatura'] == '20 °C'
-        assert context['atrativos'] and context['gastronomia']
+        assert context['atrativos']
+        assert context['gastronomia']
         return 'guia', {'status': 'sucesso', 'fallback_utilizado': False}
 
     async def mock_http_client():
@@ -1177,9 +1178,11 @@ def test_cookies_anteriores_nao_restauram_sessao(
     else:
         assert client.post('/api/v1/auth/restore-google').status_code == 200
     client.cookies.clear()
+    assert visitor_cookie is not None
     client.cookies.set('guia_turista_session', visitor_cookie)
     assert client.post('/api/v1/auth/restore-google').status_code == 401
     client.cookies.clear()
+    assert google_cookie is not None
     client.cookies.set('guia_turista_session', google_cookie)
     assert client.get('/api/v1/roteiros/minhas-viagens').status_code == 401
 

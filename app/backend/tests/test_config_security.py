@@ -19,6 +19,6 @@ def test_session_secret_can_be_configured_from_environment(
         'SECRET_KEY', 'configured-test-secret-that-is-long-enough'
     )
     assert (
-        Settings(_env_file=None).secret_key
+        Settings(_env_file=None).secret_key  # type: ignore[call-arg]  # parâmetro do pydantic-settings
         == 'configured-test-secret-that-is-long-enough'
-    )  # type: ignore[call-arg]
+    )
