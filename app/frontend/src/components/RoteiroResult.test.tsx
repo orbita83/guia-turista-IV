@@ -62,6 +62,39 @@ describe('RoteiroResult (Tópico 3.5: Clima, Guia em Streaming e Atrativos)', ()
     expect(screen.getByText('Guia recebido no planejamento')).toBeInTheDocument();
   });
 
+  it('mostra selo amarelo de guia genérico quando a IA usou fallback', () => {
+    render(
+      <RoteiroResult
+        viagem={{
+          ...mockViagem,
+          diagnostico_ia: { status: 'fallback', fallback_utilizado: true },
+        }}
+      />,
+    );
+
+    const selo = screen.getByText('Guia genérico: IA indisponível. Veja o clima atual acima.');
+    expect(selo).toHaveClass('guide-status-badge', 'is-streaming');
+    expect(selo).not.toHaveClass('is-completed');
+    expect(screen.queryByText('Guia recebido no planejamento')).not.toBeInTheDocument();
+  });
+
+  it('mantém selo verde quando o guia veio da IA', () => {
+    render(
+      <RoteiroResult
+        viagem={{
+          ...mockViagem,
+          diagnostico_ia: { status: 'sucesso', fallback_utilizado: false },
+        }}
+      />,
+    );
+
+    const selo = screen.getByText('Guia recebido no planejamento');
+    expect(selo).toHaveClass('guide-status-badge', 'is-completed');
+    expect(
+      screen.queryByText('Guia genérico: IA indisponível. Veja o clima atual acima.'),
+    ).not.toBeInTheDocument();
+  });
+
   it('não inventa perfil e duração para viagem histórica sem parâmetros', async () => {
     render(<RoteiroResult viagem={mockViagem} formParams={null} />);
     expect(screen.getByText(/Perfil não informado · Duração não informada/)).toBeInTheDocument();
