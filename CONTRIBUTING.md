@@ -40,7 +40,7 @@ issue → branch → plano aprovado → commits → PR para development → revi
 
 1. Escolha ou crie uma issue e atribua a si.
 2. Crie a branch a partir de `development` atualizada.
-3. Escreva o plano, ou peça-o ao agente, e registre a versão aprovada na issue.
+3. Escreva o plano, ou peça-o ao agente, e registre a versão aprovada em [`plans/`](plans/README.md), com o link na issue.
 4. Implemente em commits pequenos.
 5. Rode a verificação completa.
 6. Abra o PR para `development` e peça revisão.
