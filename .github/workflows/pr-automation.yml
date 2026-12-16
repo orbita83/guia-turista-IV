@@ -1,0 +1,50 @@
+name: Automação de PR
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+    branches: [development, main]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-automation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  organizar:
+    name: Responsável e labels
+    # PR de fork recebe token somente de leitura.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_URL: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}
+    steps:
+      - name: Atribuir ao autor
+        if: github.event.action == 'opened' || github.event.action == 'reopened'
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: gh api "$ISSUE_URL/assignees" -f "assignees[]=$AUTHOR" --silent
+
+      - name: Label do tipo pelo título
+        env:
+          # O título vem do autor do PR: entra por variável, nunca no script.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          case "${TITLE%%:*}" in
+            feat|feat\(*) label=feature ;;
+            fix|fix\(*) label=fix ;;
+            docs|docs\(*) label=docs ;;
+            test|test\(*) label=tests ;;
+            refactor|refactor\(*) label=enhancement ;;
+            chore|chore\(*|build|build\(*|ci|ci\(*|style|style\(*) label=chore ;;
+            *) echo "Título sem tipo reconhecido."; exit 0 ;;
+          esac
+          gh api "$ISSUE_URL/labels" -f "labels[]=$label" --silent
+
+      - name: Labels de área pelos arquivos
+        uses: actions/labeler@v7
