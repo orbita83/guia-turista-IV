@@ -201,7 +201,7 @@ class ResultadoAutonomia(BaseModel):
 
 ## 8. Orientações para Integração pelo Aluno 2 (Endpoint `/planejar`)
 
-No endpoint `/planejar` (`app/backend/app/routers/roteiros.py`), o **Aluno 2** deve orquestrar a rota rodoviária (Issue #19), o perfil altimétrico (Issue #27) e as paradas por autonomia (Issue #28).
+No endpoint `/planejar` (`app/backend/app/routers/trips.py`), o **Aluno 2** deve orquestrar a rota rodoviária (Issue #19), o perfil altimétrico (Issue #27) e as paradas por autonomia (Issue #28).
 
 ### Exemplo de Consumo no Backend:
 

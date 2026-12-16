@@ -10,14 +10,15 @@ FastAPI em Python 3.14, sem banco de dados.
 | --- | --- |
 | `app/main.py` | Criação da aplicação, `lifespan`, CORS, sessão, métricas, probes |
 | `app/core/config.py` | `Settings`, leitura do `.env` da raiz |
-| `app/core/dependencies.py` | Cliente HTTP, storage, circuit breakers e usuário atual |
+| `app/dependencies.py` | Composição e apelidos `Annotated`: cliente HTTP, configuração, storage, circuit breakers, sessão do banco e usuário atual |
 | `app/core/storage.py` | `TripStorage`: contas em `viagens.json`, visitantes e sessões em memória |
 | `app/core/circuit_breaker.py` | Disjuntores `weather` e `guide` |
 | `app/core/operational.py`, `stream_metrics.py` | Indicadores operacionais e métricas SSE |
 | `app/routers/auth.py` | Google, visitante, restauração, sessão e logout, com cookie |
 | `app/routers/trips.py` | Planejar, listar, excluir, marcar visita, exportar GPX |
 | `app/routers/streaming.py` | SSE do guia |
-| `app/services/trips.py` | Pipeline de planejamento |
+| `app/services/trips.py` | Pipeline de planejamento e marcação de visitas |
+| `app/services/sessions.py` | Tempo de sessão e validade do visitante |
 | `app/services/integrations.py` | Google, geocodificação, clima e rota |
 | `app/services/guide.py` | Gemini, validação e contingência |
 | `app/services/altimetria_service.py`, `postos_service.py`, `custos_service.py`, `gpx.py` | Altimetria, autonomia, custos e GPX |
@@ -340,14 +341,8 @@ post_test = 'coverage html'
 | ID | Local | Problema | Fase |
 | --- | --- | --- | --- |
 | D-01 | `core/config.py` | `SECRET_KEY` tem valor aleatório padrão: cada reinício invalida os acessos e esconde erro de configuração | 4 |
-| D-02 | `core/storage.py` | `core` importa `services` | 2 |
-| D-03 | `routers/streaming.py` | Código de produção consulta `dependency_overrides` | 2 |
-| D-04 | `routers/trips.py` | Schema `AttractionVisitUpdate` declarado no router | 2 |
-| D-05 | `routers/roteiros.py` | Alias sem uso | 2 |
-| D-06 | `routers/auth.py`, `routers/streaming.py` | Cálculo de tempo de sessão duplicado | 2 |
 | D-07 | `services/trips.py` | `plan_trip` concentra todo o pipeline e recebe `persist` como booleano | plano próprio |
 | D-08 | `routers/trips.py` | Trava e estado de requisições em variáveis de módulo | plano próprio |
-| D-09 | `routers`, `main.py` | 21 usos de `Depends()` com `noqa: B008` | 2 |
 | D-10 | `services/postos_service.py`, `altimetria_service.py` | `except Exception` amplo em cálculo e leitura de resposta | plano próprio |
 | D-11 | `docs/arquitetura/backend.md` | Descreve módulos que não existem | a cada fase |
 | D-12 | `docs/README.md` | Aponta para uma fonte que não está em `docs/` | 1 |
