@@ -2,9 +2,10 @@ import re
 import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from importlib import import_module
 from time import monotonic, perf_counter
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import httpx
@@ -19,6 +20,9 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.middleware.sessions import SessionMiddleware
@@ -26,7 +30,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
-from app.core.dependencies import get_current_user
+from app.core.database import create_engine, create_session_factory
+from app.core.dependencies import get_current_user, get_session_factory
 from app.core.operational import operational_snapshot
 from app.core.storage import TripStorage
 from app.routers import auth, streaming, trips
@@ -116,9 +121,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         timeout=15.0,
         limits=limits,
     )
+    db_engine = create_engine(settings.database_url)
+    app.state.db_engine = db_engine
+    app.state.session_factory = create_session_factory(db_engine)
     try:
-        # O try começa logo após criar o client: se algo abaixo falhar,
-        # o pool de conexões ainda é fechado.
+        # O try começa logo após criar o client e a engine: se algo abaixo
+        # falhar, o pool de conexões HTTP e o banco ainda são encerrados.
         app.state.trip_storage = TripStorage(settings.trips_file)
         app.state.started_at = monotonic()
         app.state.circuit_breakers = build_circuit_breakers()
@@ -126,6 +134,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         yield
     finally:
         await app.state.http_client.aclose()
+        await db_engine.dispose()
 
 
 settings = get_settings()
@@ -235,9 +244,17 @@ async def healthz() -> dict[str, str]:
     return {'status': 'ok'}
 
 
+type SessionFactoryDep = Annotated[
+    async_sessionmaker[AsyncSession] | None, Depends(get_session_factory)
+]
+
+
 @app.get('/readyz', tags=['operação'])
-async def readyz(request: Request) -> JSONResponse:
-    """Prontidão local: recursos inicializados, sem alegar saúde dos provedores."""
+async def readyz(
+    request: Request,
+    session_factory: SessionFactoryDep = None,
+) -> JSONResponse:
+    """Prontidão local: recursos inicializados e conexão com o PostgreSQL."""
     client = getattr(request.app.state, 'http_client', None)
     storage = getattr(request.app.state, 'trip_storage', None)
     breakers = getattr(request.app.state, 'circuit_breakers', None)
@@ -246,8 +263,20 @@ async def readyz(request: Request) -> JSONResponse:
         or client.is_closed
         or storage is None
         or not isinstance(breakers, dict)
+        or session_factory is None
     ):
-        return JSONResponse({'status': 'unavailable'}, status_code=503)
+        return JSONResponse(
+            {'status': 'unavailable'},
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        )
+    try:
+        async with session_factory() as session:
+            await session.execute(text('SELECT 1'))
+    except SQLAlchemyError, OSError:
+        return JSONResponse(
+            {'status': 'unavailable'},
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        )
     return JSONResponse({'status': 'ready'})
 
 
