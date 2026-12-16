@@ -389,7 +389,7 @@ async def plan_trip(
                         relief_adjustment = AjusteRelevo(
                             variacao_consumo_percent=Decimal(str(raw_percent)),
                             metodo='estimativa do perfil topografico',
-                            fonte='Open-Elevation; modelo estimativo do servico de altimetria',
+                            fonte='Open-Elevation ou Open-Meteo; modelo estimativo do servico de altimetria',
                             limitacoes='Estimativa de consumo por relevo, nao medicao do veiculo.',
                         )
             result = await asyncio.to_thread(

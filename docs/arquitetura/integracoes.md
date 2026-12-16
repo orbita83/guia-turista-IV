@@ -9,7 +9,7 @@
 | --- | --- | --- | --- | --- |
 | Open-Meteo | Clima atual do destino | backend → provedor | latitude/longitude; temperatura, sensação, vento e condição | timeout, circuit breaker, fallback/cache |
 | OSRM | Geometria, distância, duração e rotas alternativas | backend → provedor | coordenadas e preferência de rota | timeout, circuit breaker, cache |
-| Open-Elevation | Perfil topográfico | backend → provedor | pontos da rota; elevações | timeout, circuit breaker, fallback degradado |
+| Open-Elevation | Perfil topográfico | backend → provedor | pontos da rota; elevações | timeout, reserva no Open-Meteo, fallback degradado |
 | Google Gemini | Guia contextual integral e streaming | backend → provedor | destino, dias, estilo, clima e catálogo | timeout, lock, cancelamento e tratamento de streaming |
 | Google Identity Services | Login Google | navegador/backend → Google | token de identidade JWT | validação do token no backend |
 | Leaflet | Renderização do mapa | navegador | geometria e marcadores | tratamento de falha de renderização |

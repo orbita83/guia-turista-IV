@@ -153,19 +153,17 @@ consumo_estimado = consumo_base * fator_relevo
 - A variação deve ser finita e maior que `-100%`, garantindo fator positivo.
 - O ajuste é aplicado somente quando `metodo` e `fonte` são informados.
 
-### 5.2 Limitação deliberada
+### 5.2 Origem do ajuste e limitação
 
-O contrato da Issue #27 (`DadosConsumoRelevo`) contém indicadores topográficos e um campo preliminar `penalizacao_consumo_estimada_percent`. Esse campo não é usado automaticamente como se fosse uma medição validada de consumo, porque o modelo atual não relaciona massa, velocidade, eficiência, resistência ao rolamento e perfil de subida/descida de forma quantitativamente fundamentada.
+No planejamento, o ajuste vem de `penalizacao_consumo_estimada_percent`, calculado pelo serviço de altimetria a partir da subida e da descida por quilômetro. A fórmula está em [altimetria.md](altimetria.md). O mesmo percentual é aplicado ao custo e à autonomia da rota.
 
-Também não são usados os percentuais fixos de frontend (por exemplo, 6,9% ou 4,0%) como se fossem resultados altimétricos reais.
+É uma estimativa: não considera massa, velocidade, eficiência nem resistência ao rolamento. Por isso, o resultado informa o método, a fonte e a limitação.
 
-Quando nenhum `AjusteRelevo` validado é fornecido:
+Quando não há perfil de relevo disponível:
 
 - `ajuste_relevo.status = indisponivel`;
 - o consumo base é mantido, sem penalização fictícia;
 - a ausência é registrada em `hipoteses` e `limitacoes`.
-
-Se uma versão futura da altimetria produzir um modelo validado, ela deve preencher `AjusteRelevo` com método e fonte. A interface já está pronta para receber esse ajuste.
 
 ## 6. Contrato de saída
 

@@ -324,7 +324,7 @@ def test_planejamento_integra_geometria_osrm_no_contrato(
     assert alternative['custos']['ajuste_relevo']['status'] == 'aplicado'
     assert (
         alternative['custos']['ajuste_relevo']['variacao_consumo_percent']
-        == '0.14'
+        == '0.11'
     )
     assert percurso['altimetria']['sucesso'] is True
     assert [p['elevacao_m'] for p in percurso['altimetria']['pontos']] == [
@@ -343,7 +343,7 @@ def test_planejamento_integra_geometria_osrm_no_contrato(
     assert percurso['custos']['ajuste_relevo']['status'] == 'aplicado'
     assert (
         percurso['custos']['ajuste_relevo']['variacao_consumo_percent']
-        == '0.14'
+        == '0.09'
     )
     assert percurso['custos']['total_completo'] is False
     assert percurso['custos']['custo_pedagios'] is None
