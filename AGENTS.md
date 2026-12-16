@@ -87,6 +87,8 @@ Nunca, mesmo com plano aprovado:
 
 Somente com pedido explícito do desenvolvedor: commit, push, abertura ou merge de PR, instalação de dependência, remoção de volume ou de banco.
 
+Branches, commits e PRs devem ter a branch `development` como base e destino (trabalhando em branch própria criada a partir dela, nunca na `main`), salvo solicitação explícita do desenvolvedor.
+
 ## Ao encontrar um problema
 
 - **Teste vermelho antes da sua mudança:** relate e pare. Não misture a correção com a tarefa.

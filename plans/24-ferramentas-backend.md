@@ -47,3 +47,5 @@ Sem teste novo: não há comportamento novo, e os 422 existentes são a garantia
 
 - O mypy apontou 5 erros, e não 2: os outros 3 estavam em `test_config_security.py` e `test_local_processing.py`, também corrigidos.
 - `extend-exclude` inclui `*.md`, porque o `ruff format` em modo preview alterava a transcrição da atividade.
+
+- A `development` trouxe o PR #42 durante a execução. Emenda aprovada: `run-backend-python.mjs` passa a usar `uv run python`, e o `.coveragerc` foi removido, mantendo no `pyproject.toml` o piso de 91% das linhas (a cobertura do backend deixa de contar ramos).

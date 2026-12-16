@@ -1,2 +1,4 @@
 app/frontend/** text eol=lf
 app/frontend/docs/wireframes/*.png binary
+.husky/* text eol=lf
+

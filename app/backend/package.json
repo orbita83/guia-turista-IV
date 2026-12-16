@@ -7,6 +7,7 @@
     "check": "uv run task lint && uv run task typecheck",
     "lint": "uv run task lint",
     "test": "uv run task test",
+    "test:coverage": "node ../../scripts/run-backend-python.mjs -m pytest --cov=app --cov-report=term-missing --cov-report=xml:coverage/coverage.xml",
     "build": "uv run python -m compileall -q app"
   }
 }
