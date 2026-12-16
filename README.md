@@ -57,7 +57,7 @@ Acesse a SPA em `http://localhost:5173`. A API FastAPI roda em
 ```text
 ├── app/backend/           # FastAPI, serviços, schemas, dados e testes da API
 ├── app/frontend/          # SPA React, estilos, serviços e testes
-├── static/data/           # Arquivos antigos preservados para compatibilidade de migração
+├── plans/                 # Planos aprovados, um por issue
 ├── docs/                  # Documentação de produto e arquitetura
 └── package.json           # Workspaces npm e tarefas Turborepo
 ```

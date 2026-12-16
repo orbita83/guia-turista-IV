@@ -5,7 +5,7 @@
 > **Implementação atual:** a SPA existente está em `app/frontend` e consome a API
 > JSON de `app/backend`. Esta página descreve a arquitetura de referência completa;
 > recursos mencionados nela que não existiam no monólito continuam fora do recorte
-> de migração documentado em `specs/`.
+> de migração.
 
 ## Objetivo arquitetural
 
@@ -68,7 +68,7 @@ app/frontend/
 **Estado da árvore:** o workspace `app/frontend` possui uma SPA funcional com
 componentes, hooks, cliente REST, tipos e estilos modulares. A tabela acima descreve
 uma arquitetura de referência ampliada; recursos sem equivalente no monólito atual
-permanecem fora da reorganização registrada em `specs/`. Variáveis com prefixo
+permanecem fora da reorganização. Variáveis com prefixo
 `VITE_` são incorporadas ao bundle e não podem conter segredos.
 
 ## Responsabilidades por camada
