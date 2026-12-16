@@ -1,7 +1,7 @@
 """Servidor de demonstração: aplicação real, provedores externos controlados.
 
 Não usa credenciais nem altera o histórico normal. Execute da raiz com:
-uv run --python 3.12 --with-requirements app/backend/requirements.lock python scripts/qa_demo_server.py
+uv run --project app/backend python scripts/qa_demo_server.py
 """
 
 import argparse

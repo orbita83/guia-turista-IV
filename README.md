@@ -26,8 +26,13 @@ cd guia-turista-inteligente
 ## 2. Instalar as dependências
 
 Instale Node.js conforme `.node-version`, npm e [uv](https://docs.astral.sh/uv/).
-O workspace do backend instala/usa as dependências Python fixadas em
-`app/backend/requirements.lock` via `uv run`.
+As dependências Python ficam travadas em `app/backend/uv.lock`, com Python 3.14.
+O `uv` baixa a versão certa e instala tudo com:
+
+```powershell
+cd app/backend
+uv sync
+```
 
 ---
 
@@ -72,6 +77,13 @@ Os workspaces disponibilizam comandos de verificação pelo Turborepo:
 npm run check
 npm test
 npm run build
+```
+
+No backend, um único comando executa lint, tipos, testes e cobertura:
+
+```powershell
+cd app/backend
+uv run task test
 ```
 
 Para executar um workspace isoladamente:

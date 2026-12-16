@@ -344,12 +344,12 @@ Não existe provedor obrigatório de pedágios definido na documentação. A esc
 ## 12. Testes
 
 ```powershell
-uv run --with-requirements requirements.lock python -m pytest tests/test_custos_service.py -v
+uv run pytest tests/test_custos_service.py -v
 ```
 
 Verificação estática:
 
 ```powershell
-uv run --with-requirements requirements.lock python -m ruff check app/schemas/roteiros.py app/services/custos_service.py tests/test_custos_service.py
-uv run --with-requirements requirements.lock python -m mypy app/schemas/roteiros.py app/services/custos_service.py tests/test_custos_service.py
+uv run ruff check app/schemas/roteiros.py app/services/custos_service.py tests/test_custos_service.py
+uv run mypy app/schemas/roteiros.py app/services/custos_service.py tests/test_custos_service.py
 ```

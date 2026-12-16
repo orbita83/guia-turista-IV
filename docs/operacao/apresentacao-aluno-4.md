@@ -9,7 +9,7 @@ Na raiz, instale as dependências com `npm ci`. O backend utiliza `uv` e a vers�
 ```bash
 # Terminal 1: API de demonstração, porta separada da aplicação normal
 cd app/backend
-uv run --with-requirements requirements.lock python ../../scripts/qa_demo_server.py --port 18001
+uv run python ../../scripts/qa_demo_server.py --port 18001
 ```
 
 ```bash
@@ -107,7 +107,7 @@ O script de workspace chama pytest; para selecionar diretamente os testes TCP:
 
 ```bash
 cd app/backend
-uv run --with-requirements requirements.lock python -m pytest tests/test_streaming.py -v
+uv run pytest tests/test_streaming.py -v
 ```
 
 Fala sugerida: “Os testes do serviço usam provedores controlados. Os testes TCP sobem Uvicorn em uma porta livre e usam uma barreira para impedir o término: comprovam que o fragmento chegou antes da conclusão, que o segundo pedido recebeu 409 e que fechar a conexão libera o bloqueio. O Vitest verifica o leitor SSE, os estados e o Blob do GPX. Todos os testes passarem significa aprovação da suíte executada; não significa automaticamente cobertura de 100% do código.”

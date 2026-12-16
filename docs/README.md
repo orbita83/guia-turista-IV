@@ -4,7 +4,7 @@ Este diretório transforma a transcrição da atividade em documentação operac
 
 ## Fonte canônica
 
-- [`modulo-guia-turista-inteligente.md`](./modulo-guia-turista-inteligente.md): transcrição integral usada como base.
+- [`modulo-guia-turista-inteligente.md`](../app/backend/docs/modulo-guia-turista-inteligente.md): transcrição integral usada como base.
 
 Os documentos derivados devem preservar rastreabilidade até essa fonte. Quando uma definição não estiver explícita nela, o texto deve identificá-la como **decisão proposta**, **hipótese** ou **questão em aberto**.
 
@@ -13,7 +13,6 @@ Os documentos derivados devem preservar rastreabilidade até essa fonte. Quando 
 ```text
 docs/
 ├── README.md
-├── modulo-guia-turista-inteligente.md   # fonte canônica
 ├── produto/
 │   ├── visao-e-escopo.md
 │   ├── requisitos-funcionais.md
