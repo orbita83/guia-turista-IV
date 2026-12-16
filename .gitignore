@@ -1,5 +1,3 @@
-# Regras e documentação interna da atividade
-RULES.md
 
 # Ambientes virtuais Python
 .venv/
@@ -73,4 +71,7 @@ Desktop.ini
 /.specify
 /.specs
 /specs
-AGENTS.md
+
+# Preferências pessoais do Claude Code
+CLAUDE.local.md
+.claude/settings.local.json

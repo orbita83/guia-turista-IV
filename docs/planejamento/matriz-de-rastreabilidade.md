@@ -44,8 +44,6 @@ controlados; elas não substituem validação visual da SPA em execução.
 | Estratégia executável | [Estratégia de testes](../qualidade/estrategia-de-testes.md) |
 | Decisão de frontend | [ADR-001 — TypeScript e Vite+](../arquitetura/decisoes/ADR-001-typescript-e-vite-plus.md) |
 | Organização do repositório | [ADR-002 — Monorepo com Turborepo](../arquitetura/decisoes/ADR-002-monorepo-com-turborepo.md) |
-| Painel de telemetria frontend | [Especificação e evidências](../../specs/001-painel-telemetria/quickstart.md) |
-| Histórico e persistência | [Especificação e cenários](../../specs/002-historico-viagens/quickstart.md) |
 
 ## Lacunas de cobertura conhecidas
 
