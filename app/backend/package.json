@@ -7,6 +7,7 @@
     "check": "uv run --with-requirements requirements.lock python -m ruff check . && uv run --with-requirements requirements.lock python -m mypy .",
     "lint": "uv run --with-requirements requirements.lock python -m ruff check .",
     "test": "uv run --with-requirements requirements.lock python -m pytest",
+    "test:coverage": "node ../../scripts/run-backend-python.mjs -m pytest --cov=app --cov-report=term-missing --cov-report=xml:coverage/coverage.xml",
     "build": "uv run --with-requirements requirements.lock python -m compileall -q app"
   }
 }
