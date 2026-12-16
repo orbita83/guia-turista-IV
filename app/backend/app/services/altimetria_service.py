@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Sequence
+from http import HTTPStatus
 from typing import Any, Literal
 
 import httpx
@@ -28,6 +29,9 @@ logger = logging.getLogger('app.services.altimetria')
 
 # Constantes de configuração e limites operacionais
 URL_OPEN_ELEVATION_PADRAO = 'https://api.open-elevation.com/api/v1/lookup'
+URL_OPEN_METEO_ELEVACAO = 'https://api.open-meteo.com/v1/elevation'
+TIMEOUT_RESERVA_S = 5.0
+# A reserva aceita no máximo 100 coordenadas por consulta.
 MAX_AMOSTRAS_PADRAO = 100
 LIMIAR_RUIDO_PADRAO_M = 2.0
 TIMEOUT_PADRAO_S = 10.0
@@ -84,6 +88,10 @@ class OpenElevationCountMismatchError(OpenElevationError):
 
 class OpenElevationInvalidDataError(OpenElevationError):
     """Elevação ausente, nula ou não finita (NaN, Inf) retornada pelo provedor."""
+
+
+class OpenMeteoElevacaoError(AltimetriaError):
+    """A reserva Open-Meteo não devolveu elevações utilizáveis."""
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +406,59 @@ async def consultar_open_elevation(
     return elevacoes
 
 
+async def consultar_open_meteo(
+    client: httpx.AsyncClient, coordenadas: list[tuple[float, float]]
+) -> list[float]:
+    """Consulta na reserva Open-Meteo as elevações das coordenadas."""
+    try:
+        response = await client.get(
+            URL_OPEN_METEO_ELEVACAO,
+            params={
+                'latitude': ','.join(f'{lat:.5f}' for lat, _ in coordenadas),
+                'longitude': ','.join(f'{lon:.5f}' for _, lon in coordenadas),
+            },
+            timeout=TIMEOUT_RESERVA_S,
+        )
+        response.raise_for_status()
+        dados = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning(
+            'Reserva Open-Meteo indisponível: %s', type(exc).__name__
+        )
+        raise OpenMeteoElevacaoError('Consulta à reserva falhou.') from exc
+
+    valores = dados.get('elevation') if isinstance(dados, dict) else None
+    if not isinstance(valores, list) or len(valores) != len(coordenadas):
+        raise OpenMeteoElevacaoError('Resposta da reserva fora do formato.')
+    elevacoes = [
+        elevacao
+        for elevacao in map(numero_finito, valores)
+        if elevacao is not None
+    ]
+    if len(elevacoes) != len(valores):
+        raise OpenMeteoElevacaoError('A reserva devolveu elevação inválida.')
+    return elevacoes
+
+
+def _perfil_da_falha(exc: OpenElevationError) -> PerfilTopografico:
+    """Traduz a falha do Open-Elevation no perfil sem elevações."""
+    status = StatusAltimetria.ERRO_PROVEDOR
+    if isinstance(exc, OpenElevationTimeoutError):
+        status = StatusAltimetria.INDISPONIVEL
+        mensagem = f'Serviço Open-Elevation indisponível por timeout: {exc}'
+    elif isinstance(exc, OpenElevationConnectionError):
+        status = StatusAltimetria.INDISPONIVEL
+        mensagem = f'Falha de conexão com Open-Elevation: {exc}'
+    elif isinstance(exc, OpenElevationHTTPError):
+        mensagem = str(exc)
+        if exc.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            status = StatusAltimetria.COTA_EXCEDIDA
+            mensagem = 'A consulta de elevação atingiu o limite do provedor (HTTP 429).'
+    else:
+        mensagem = f'Erro retornado pelo Open-Elevation: {exc}'
+    return PerfilTopografico(sucesso=False, status=status, mensagem=mensagem)
+
+
 # ---------------------------------------------------------------------------
 # Cálculo de Indicadores Topográficos e Ruído
 # ---------------------------------------------------------------------------
@@ -473,13 +534,18 @@ def calcular_indicadores_topograficos(
     else:
         fator_terreno = 'montanhoso'
 
-    # Estimativa de penalização percentual para integração com módulo de custos (Issue #16)
-    penalizacao_estimada = max(
-        -5.0,
-        min(
-            30.0,
-            (ganho_acumulado / 100.0) * 0.7 - (perda_acumulado / 100.0) * 0.25,
-        ),
+    # Subida e descida por km, para a penalização não crescer só com a distância
+    penalizacao_estimada = (
+        max(
+            -5.0,
+            min(
+                30.0,
+                (ganho_acumulado * 0.7 - perda_acumulado * 0.25)
+                / (distancia_total_m / 1000.0),
+            ),
+        )
+        if distancia_total_m > 0
+        else 0.0
     )
 
     pontos_topograficos: list[PontoTopografico] = []
@@ -589,6 +655,7 @@ class AltimetriaService:
             http_client = httpx.AsyncClient(timeout=self.timeout_s)
             owns_client = True
 
+        provedor = 'Open-Elevation'
         try:
             elevacoes = await consultar_open_elevation(
                 client=http_client,
@@ -597,40 +664,14 @@ class AltimetriaService:
                 timeout=self.timeout_s,
                 api_key=api_key,
             )
-        except OpenElevationTimeoutError as exc:
-            return PerfilTopografico(
-                sucesso=False,
-                status=StatusAltimetria.INDISPONIVEL,
-                mensagem=f'Serviço Open-Elevation indisponível por timeout: {exc}',
-            )
-        except OpenElevationConnectionError as exc:
-            return PerfilTopografico(
-                sucesso=False,
-                status=StatusAltimetria.INDISPONIVEL,
-                mensagem=f'Falha de conexão com Open-Elevation: {exc}',
-            )
-        except OpenElevationHTTPError as exc:
-            if exc.status_code == 429:
-                return PerfilTopografico(
-                    sucesso=False,
-                    status=StatusAltimetria.COTA_EXCEDIDA,
-                    mensagem='A consulta de elevação atingiu o limite do provedor (HTTP 429).',
+        except OpenElevationError as exc:
+            try:
+                elevacoes = await consultar_open_meteo(
+                    http_client, amostras_pontos
                 )
-            return PerfilTopografico(
-                sucesso=False,
-                status=StatusAltimetria.ERRO_PROVEDOR,
-                mensagem=str(exc),
-            )
-        except (
-            OpenElevationFormatError,
-            OpenElevationCountMismatchError,
-            OpenElevationInvalidDataError,
-        ) as exc:
-            return PerfilTopografico(
-                sucesso=False,
-                status=StatusAltimetria.ERRO_PROVEDOR,
-                mensagem=f'Erro retornado pelo Open-Elevation: {exc}',
-            )
+            except OpenMeteoElevacaoError:
+                return _perfil_da_falha(exc)
+            provedor = 'Open-Meteo (reserva)'
         finally:
             if owns_client:
                 await http_client.aclose()
@@ -646,7 +687,7 @@ class AltimetriaService:
         return PerfilTopografico(
             sucesso=True,
             status=StatusAltimetria.SUCESSO,
-            mensagem='Perfil topográfico obtido e calculado com sucesso.',
+            mensagem=f'Perfil topográfico obtido e calculado com sucesso. Fonte: {provedor}.',
             **indicadores,
         )
 
