@@ -1,0 +1,73 @@
+[project]
+name = 'guia-backend'
+version = '0.1.0'
+description = 'API do Guia do Turista Inteligente'
+requires-python = '>=3.14'
+dependencies = [
+    'alembic',
+    'email-validator',
+    'fastapi[standard]',
+    'filelock',
+    'google-auth',
+    'google-genai',
+    'httpx',
+    'itsdangerous',
+    'orjson',
+    'prometheus-client',
+    'psycopg[binary]',
+    'pwdlib[argon2]',
+    'pydantic-settings',
+    'pyjwt',
+    'python-multipart',
+    'sqlalchemy[asyncio]',
+    'uvicorn[standard]',
+]
+
+[dependency-groups]
+dev = [
+    'factory-boy',
+    'freezegun',
+    'mypy',
+    'pytest',
+    'pytest-asyncio',
+    'pytest-cov',
+    'respx',
+    'ruff',
+    'taskipy',
+    'testcontainers',
+]
+
+[tool.ruff]
+line-length = 79
+extend-exclude = ['migrations', '*.md']
+
+[tool.ruff.lint]
+preview = true
+select = ['I', 'F', 'E', 'W', 'PL', 'PT', 'FAST']
+
+[tool.ruff.format]
+preview = true
+quote-style = 'single'
+
+[tool.pytest]
+testpaths = ['tests']
+pythonpath = ['.']
+addopts = ['-p', 'no:warnings']
+asyncio_default_fixture_loop_scope = 'function'
+
+[tool.coverage.report]
+fail_under = 91
+
+[tool.mypy]
+python_version = '3.14'
+exclude = ['migrations/']
+
+[tool.taskipy.tasks]
+lint = 'ruff check'
+typecheck = 'mypy .'
+pre_format = 'ruff check --fix'
+format = 'ruff format'
+run = 'fastapi dev app/main.py --port 8001'
+pre_test = 'task lint && task typecheck'
+test = 'pytest -x --cov=app --cov-report=term-missing'
+post_test = 'coverage html'
