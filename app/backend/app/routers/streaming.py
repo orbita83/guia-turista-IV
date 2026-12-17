@@ -26,6 +26,26 @@ router = APIRouter(prefix='/api/v1/roteiros', tags=['roteiros'])
 _locks_guard = asyncio.Lock()
 _active_requests: set[str] = set()
 
+# O OpenAPI não descreve eventos SSE; o exemplo e o texto abaixo cobrem isso.
+SSE_EXAMPLE = (
+    'event: telemetry\n'
+    'data: {"stage": "started", "requestId": "a1b2", "session": {}}\n\n'
+    'event: chunk\n'
+    'data: {"chunk": "## Dia 1\\nChegada a Salvador...", "done": false}\n\n'
+    'event: done\n'
+    'data: {"done": true, "text": "## Dia 1...", "diagnostico_ia": {}}\n\n'
+)
+STREAM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    HTTPStatus.OK: {
+        'description': 'Eventos SSE do guia, até `done` ou `error`',
+        'content': {'text/event-stream': {'example': SSE_EXAMPLE}},
+    },
+    HTTPStatus.UNAUTHORIZED: {'description': 'Token ausente ou inválido'},
+    HTTPStatus.CONFLICT: {
+        'description': 'Guia igual já em geração para esta conta'
+    },
+}
+
 
 def _frame(event: str, payload: dict[str, Any]) -> str:
     return (
@@ -82,7 +102,12 @@ def _telemetry_data(
     return data
 
 
-@router.post('/stream-guia', response_class=StreamingResponse)
+@router.post(
+    '/stream-guia',
+    response_class=StreamingResponse,
+    summary='Gera o guia do destino em streaming',
+    responses=STREAM_RESPONSES,
+)
 async def stream_guide(
     payload: GuideStreamRequest,
     request: Request,
@@ -90,6 +115,23 @@ async def stream_guide(
     session_factory: SessionFactoryDep,
     settings: SettingsDep,
 ) -> StreamingResponse:
+    """Transmite o guia por Server-Sent Events, sem criar nem alterar viagens.
+
+    Eventos, nesta ordem:
+
+    - `telemetry`: estágio, `requestId`, sessão e tempo decorrido; repete ao
+      longo do stream e pode ser o último evento depois de `done`.
+    - `chunk`: `{chunk, done: false}`, um pedaço do texto.
+    - `replace`: `{text, done: false}`, troca todo o texto já recebido
+      (por exemplo, quando entra o guia de contingência).
+    - `done`: `{done: true, text, diagnostico_ia}`, o texto final.
+    - `error`: `{code, message, done: true}`, falha que encerra o stream.
+
+    Todo stream termina em `done` ou `error`. Depois que o stream começa, uma
+    falha vira evento `error`, e não outro status HTTP. O Swagger mostra a
+    resposta inteira só no fim; para ver os eventos chegando, use
+    `curl -N`.
+    """
     started = perf_counter()
     request_id = _resolve_request_id(request)
     context = payload.model_dump(exclude_none=True)

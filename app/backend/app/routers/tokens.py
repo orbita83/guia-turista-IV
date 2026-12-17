@@ -43,6 +43,7 @@ def _publish(
 @router.post(
     '/token',
     response_model=TokenResponse,
+    summary='Entra com e-mail e senha',
     responses={
         HTTPStatus.UNAUTHORIZED: {'description': 'Credenciais inválidas'}
     },
@@ -65,6 +66,7 @@ async def login(
 @router.post(
     '/refresh_token',
     response_model=TokenResponse,
+    summary='Renova o token de acesso',
     responses={
         HTTPStatus.UNAUTHORIZED: {
             'description': 'Token inválido ou fora da janela de renovação'

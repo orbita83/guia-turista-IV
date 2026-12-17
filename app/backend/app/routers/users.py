@@ -52,6 +52,7 @@ def _account_gone() -> HTTPException:
     '/',
     status_code=HTTPStatus.CREATED,
     response_model=AccountResponse,
+    summary='Cria uma conta',
     responses={HTTPStatus.CONFLICT: CONFLICT},
 )
 async def create_user(payload: AccountCreate, service: UserServiceDep) -> User:
@@ -67,6 +68,7 @@ async def create_user(payload: AccountCreate, service: UserServiceDep) -> User:
 @router.get(
     '/me',
     response_model=AccountResponse,
+    summary='Mostra a conta logada',
     responses={HTTPStatus.UNAUTHORIZED: UNAUTHORIZED},
 )
 async def read_me(account: CurrentAccount) -> User:
@@ -77,6 +79,7 @@ async def read_me(account: CurrentAccount) -> User:
 @router.get(
     '/{user_id}',
     response_model=AccountResponse,
+    summary='Mostra a própria conta pelo id',
     responses={
         HTTPStatus.UNAUTHORIZED: UNAUTHORIZED,
         HTTPStatus.FORBIDDEN: FORBIDDEN,
@@ -91,6 +94,7 @@ async def read_user(user_id: UserIdPath, account: CurrentAccount) -> User:
 @router.put(
     '/{user_id}',
     response_model=AccountResponse,
+    summary='Altera a própria conta',
     responses={
         HTTPStatus.UNAUTHORIZED: UNAUTHORIZED,
         HTTPStatus.FORBIDDEN: FORBIDDEN,
@@ -123,6 +127,7 @@ async def update_user(
 @router.delete(
     '/{user_id}',
     status_code=HTTPStatus.NO_CONTENT,
+    summary='Remove a própria conta',
     responses={
         HTTPStatus.UNAUTHORIZED: UNAUTHORIZED,
         HTTPStatus.FORBIDDEN: FORBIDDEN,

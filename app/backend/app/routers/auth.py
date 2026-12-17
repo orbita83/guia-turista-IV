@@ -93,7 +93,11 @@ def _grant_response(
     )
 
 
-@router.get('/session', response_model=SessionResponse)
+@router.get(
+    '/session',
+    response_model=SessionResponse,
+    summary='Mostra a sessão atual',
+)
 async def get_session(
     request: Request,
     account: OptionalCurrentAccount,
@@ -140,6 +144,7 @@ async def get_session(
 @router.post(
     '/google',
     response_model=UserResponse,
+    summary='Entra com o Google',
     responses={
         HTTPStatus.UNAUTHORIZED: {'description': 'Credencial Google inválida'},
         HTTPStatus.CONFLICT: {
@@ -209,7 +214,11 @@ async def login_google(
     return _grant_response(grant, response, deps)
 
 
-@router.post('/visitor', response_model=UserResponse)
+@router.post(
+    '/visitor',
+    response_model=UserResponse,
+    summary='Entra como visitante',
+)
 async def login_visitor(
     response: Response,
     account: OptionalCurrentAccount,
@@ -223,6 +232,7 @@ async def login_visitor(
 @router.post(
     '/restore-google',
     response_model=UserResponse,
+    summary='Volta do visitante para a conta Google',
     responses={
         HTTPStatus.UNAUTHORIZED: {
             'description': 'Sessão visitante inválida ou sem vínculo Google'
@@ -247,7 +257,9 @@ async def restore_google_user(
     return _grant_response(grant, response, deps)
 
 
-@router.post('/logout', status_code=HTTPStatus.NO_CONTENT)
+@router.post(
+    '/logout', status_code=HTTPStatus.NO_CONTENT, summary='Sai da conta'
+)
 async def logout(
     account: OptionalCurrentAccount,
     deps: AuthDepsDep,
