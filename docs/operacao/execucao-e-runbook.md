@@ -29,11 +29,11 @@ O script do frontend executa Vite+; o script do backend executa `uv run task run
 
 ## Subida com Docker
 
-Com o `.env` configurado (`SECRET_KEY` de 32 caracteres ou mais e as variáveis `POSTGRES_*`), a raiz do monorepo sobe banco e API juntos. A migração roda sozinha antes da API; se ela falhar, a API não sobe.
+Com o `.env` configurado (`SECRET_KEY` de 32 caracteres ou mais e as variáveis `POSTGRES_*`), a raiz do monorepo sobe banco, API e site juntos. A migração roda sozinha antes da API; se ela falhar, a API não sobe.
 
 ```bash
-docker compose up -d --build   # sobe banco e API, com o esquema migrado
-docker compose ps              # os dois serviços ficam "healthy"
+docker compose up -d --build   # sobe banco, API e site, com o esquema migrado
+docker compose ps              # banco e API ficam "healthy"; o site fica em :8080
 docker compose logs -f api     # acompanha a migração e as requisições
 docker compose stop            # para sem apagar dados
 docker compose down            # remove os contêineres e mantém os volumes
