@@ -17,12 +17,17 @@ que retornam `204 No Content`.
 | `POST /api/v1/auth/google` | entrada `{ credential }`; saída `{ usuario, session_started_at, session_duration_ms }` | valida audiência, emissor Google e `email_verified`, cria/atualiza conta no PostgreSQL e grava cookie JWT `guia_access_token` (401 inválida; 409 e-mail já em conta local) |
 | `POST /api/v1/auth/visitor` | saída `{ usuario, session_started_at, session_duration_ms }` | cria conta visitante no PostgreSQL com validade de 2 horas, grava cookie JWT `guia_access_token` e preserva vínculo com conta Google |
 | `POST /api/v1/auth/logout` | `204` | apaga cookie `guia_access_token` e remove conta visitante ativa e dados temporários |
-| `GET /api/v1/roteiros/minhas-viagens` | `{ viagens: [...] }` | JWT obrigatório; lista somente os roteiros da identidade ativa |
+| `GET /api/v1/roteiros/minhas-viagens` | `{ viagens: [...] }` sem traçado nem relevo | JWT obrigatório; lista somente os roteiros da identidade ativa; `offset` (≥ 0) e `limit` (1 a 100, padrão 100) |
+| `GET /api/v1/roteiros/{roteiro_id}` | `{ viagem }` completa | JWT obrigatório; viagem inexistente ou de outra conta responde `404` |
 | `GET /api/v1/roteiros/minhas-viagens/json` | metadados legados e envelope `usuarios` contendo somente a identidade ativa | JWT obrigatório; exportação compatível e isolada |
 | `POST /api/v1/roteiros/planejar` | origem/destino e parâmetros opcionais de duração, perfis, veículo e passageiros; saída `{ viagem, aviso }` | JWT obrigatório |
 | `PATCH /api/v1/roteiros/{roteiro_id}/visitas` | entrada `{ atrativo_id, visitado }`; saída com os IDs visitados atualizados | JWT obrigatório; altera somente roteiro da identidade ativa |
 | `POST /api/v1/roteiros/stream-guia` | entrada `{ destino, dias_estadia?, estilo_viagem?, clima_info?, atrativos?, gastronomia? }`; resposta HTTP 200 `text/event-stream` | JWT obrigatório, inclusive visitante |
 | `DELETE /api/v1/roteiros/{roteiro_id}` | `204` | JWT obrigatório; exclusão limitada à identidade ativa |
+
+Na lista, cada viagem vem sem `rotas`, `percurso.geometria`, `percurso.alternativas`,
+`percurso.altimetria` e `percurso.perfilElevacao`, da mais recente para a mais antiga.
+Parâmetro fora do contrato responde `422`. A exportação `/minhas-viagens/json` segue completa.
 
 ### Indicadores operacionais
 

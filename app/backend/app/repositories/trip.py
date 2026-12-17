@@ -16,12 +16,16 @@ class TripRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_for_user(self, user_id: int) -> list[Trip]:
+    async def list_for_user(
+        self, user_id: int, *, offset: int = 0, limit: int | None = None
+    ) -> list[Trip]:
         """Lista viagens do usuário da mais recente para a mais antiga."""
         stmt = (
             select(Trip)
             .where(Trip.user_id == user_id)
             .order_by(Trip.created_at.desc(), Trip.id.desc())
+            .offset(offset)
+            .limit(limit)
         )
         result = await self._session.scalars(stmt)
         return list(result.all())

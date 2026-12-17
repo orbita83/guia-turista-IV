@@ -223,6 +223,23 @@ class TripCreateResponse(BaseModel):
     aviso: str | None = None
 
 
+class TripListQuery(BaseModel):
+    """Paginação da lista de viagens."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    offset: int = Field(default=0, ge=0, description='Viagens a pular')
+    limit: int = Field(
+        default=100, ge=1, le=100, description='Máximo de viagens na página'
+    )
+
+
+class TripDetailResponse(BaseModel):
+    """Viagem completa, com traçado, alternativas e relevo."""
+
+    viagem: ViagemLegada
+
+
 class TripListResponse(BaseModel):
     """Viagens salvas pela conta."""
 

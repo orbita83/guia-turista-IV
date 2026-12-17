@@ -8,6 +8,7 @@ import {
   criarViagem,
   excluirViagem,
   listarViagens,
+  obterViagem,
   verificarSaudeApi,
   obterTelemetriaOperacional,
   type SessionResponse,
@@ -162,6 +163,10 @@ export function useViagem() {
     selectTrip,
     reset: resetSelectedTrip,
   } = useTripSelection();
+  // Viagens já completas; a lista do histórico chega sem traçado.
+  const fullTrips = useRef(new Map<string, Viagem>());
+  // Só a escolha mais recente do usuário pode trocar a viagem aberta.
+  const selectionSequence = useRef(0);
   const [historyStatus, setHistoryStatus] = useState<HistoryStatus>('loading');
   const [historyError, setHistoryError] = useState<string | undefined>();
   const [persistenceById, setPersistenceById] = useState<Record<string, PersistenceStatus>>({});
@@ -215,6 +220,8 @@ export function useViagem() {
     deletingRef.current.clear();
     setDeletingIds([]);
     setPendingRoute(null);
+    selectionSequence.current += 1;
+    fullTrips.current.clear();
     resetSelectedTrip();
     setHistoryStatus('loading');
     setSugestoes([]);
@@ -442,28 +449,15 @@ export function useViagem() {
   });
 
   const reconcilePersistence = useCallback(
-    async (tripId: string, expectedUserId: string, generation: number) => {
+    async (tripId: string, generation: number) => {
       const delays = [400, 900, 1500];
       for (const delay of delays) {
         await wait(delay);
         if (!mountedRef.current || generation !== sessionGeneration.current) return;
         try {
-          const response = await listarViagens();
+          // Consulta só a viagem nova: 404 enquanto ela não estiver gravada.
+          await obterViagem(tripId);
           if (!mountedRef.current || generation !== sessionGeneration.current) return;
-          const found = response.viagens.some((candidate) => candidate.id === tripId);
-          if (!found) continue;
-
-          setData((current) => {
-            if (current.usuario?.id !== expectedUserId) return current;
-            const otherProvisional = current.viagens.filter(
-              (trip) => trip.id !== tripId && persistenceRef.current[trip.id] === 'pending',
-            );
-            const merged = [...otherProvisional, ...response.viagens].filter(
-              (trip, index, all) =>
-                all.findIndex((candidate) => candidate.id === trip.id) === index,
-            );
-            return { ...current, viagens: merged };
-          });
           updatePersistence((current) => {
             const { [tripId]: _removed, ...remaining } = current;
             return remaining;
@@ -548,6 +542,8 @@ export function useViagem() {
               'Falha ao atualizar os indicadores operacionais após o planejamento.',
             );
           });
+        selectionSequence.current += 1;
+        fullTrips.current.set(result.viagem.id, result.viagem);
         setActiveTrip(result.viagem);
         setActiveTripForm(form);
         formByTripId.current[result.viagem.id] = form;
@@ -557,7 +553,7 @@ export function useViagem() {
             : current,
         );
         updatePersistence((current) => ({ ...current, [result.viagem.id]: 'pending' }));
-        void reconcilePersistence(result.viagem.id, usuario.id, generation);
+        void reconcilePersistence(result.viagem.id, generation);
         if (result.aviso) addToast(result.aviso, 'info');
         else addToast('Roteiro gerado. Confirmando salvamento.', 'sucesso');
       } catch (error: unknown) {
@@ -626,6 +622,8 @@ export function useViagem() {
       try {
         await excluirViagem(tripId);
         if (generation !== sessionGeneration.current) return;
+        selectionSequence.current += 1;
+        fullTrips.current.delete(tripId);
         setData((current) =>
           current.usuario?.id === userId
             ? { ...current, viagens: current.viagens.filter((trip) => trip.id !== tripId) }
@@ -667,6 +665,33 @@ export function useViagem() {
       }
     },
     [addToast, data.usuario?.id, handleUnauthorized, updatePersistence],
+  );
+
+  const openTrip = useCallback(
+    async (trip: Viagem): Promise<void> => {
+      selectionSequence.current += 1;
+      const selection = selectionSequence.current;
+      const generation = sessionGeneration.current;
+      const isCurrent = () =>
+        mountedRef.current &&
+        selection === selectionSequence.current &&
+        generation === sessionGeneration.current;
+      let full = fullTrips.current.get(trip.id);
+      if (!full) {
+        try {
+          full = await obterViagem(trip.id);
+        } catch (error: unknown) {
+          if (!isCurrent()) return;
+          if (isUnauthorized(error)) handleUnauthorized();
+          else addToast('Não foi possível abrir o roteiro. Tente novamente.');
+          return;
+        }
+        if (!isCurrent()) return;
+        fullTrips.current.set(full.id, full);
+      }
+      selectTrip(full);
+    },
+    [addToast, handleUnauthorized, selectTrip],
   );
 
   const solicitarSugestoesGps = useCallback(async () => {
@@ -922,7 +947,7 @@ export function useViagem() {
     submitTrip,
     cancelTrip,
     deleteTrip,
-    selectTrip,
+    selectTrip: (trip: Viagem) => void openTrip(trip),
     toggleVisitaAtrativo,
     retryLocalVisits,
     updateStreamSession,

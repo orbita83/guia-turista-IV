@@ -496,6 +496,16 @@ export function listarViagens(signal?: AbortSignal): Promise<TripsResponse> {
   return request<unknown>('/roteiros/minhas-viagens', { signal }).then(parseTripsResponse);
 }
 
+/** Viagem completa, com traçado e relevo, que a lista não traz. */
+export async function obterViagem(tripId: string, signal?: AbortSignal): Promise<Viagem> {
+  const payload = recordValue(
+    await request<unknown>(`/roteiros/${encodeURIComponent(tripId)}`, { signal }),
+  );
+  const viagem = parseTrip(payload?.viagem);
+  if (viagem?.id !== tripId) throw new ApiContractError();
+  return viagem;
+}
+
 export async function criarViagem(
   data: RoteiroFormData,
   signal?: AbortSignal,
