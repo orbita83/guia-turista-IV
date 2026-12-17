@@ -30,7 +30,9 @@ from app.schemas.trips import (
     AttractionVisitUpdate,
     TripCreateRequest,
     TripCreateResponse,
+    TripDetailResponse,
     TripExportResponse,
+    TripListQuery,
     TripListResponse,
     ViagemLegada,
 )
@@ -101,10 +103,17 @@ async def _wait_for_disconnect(request: Request) -> None:
     responses=UNAUTHORIZED_RESPONSE,
 )
 async def get_my_trips(
-    user: CurrentUser, service: TripServiceDep
+    user: CurrentUser,
+    service: TripServiceDep,
+    page: Annotated[TripListQuery, Query()],
 ) -> TripListResponse:
-    """Lista as viagens salvas pela conta do token."""
-    trips = await service.list_trips(user.user.id)
+    """Lista as viagens da conta, sem traçado nem relevo.
+
+    A viagem completa vem de `GET /api/v1/roteiros/{trip_id}`.
+    """
+    trips = await service.list_trip_summaries(
+        user.user.id, offset=page.offset, limit=page.limit
+    )
     return TripListResponse(
         viagens=[ViagemLegada.model_validate(trip) for trip in trips]
     )
@@ -246,6 +255,24 @@ async def create_trip(
     return TripCreateResponse(
         viagem=ViagemLegada.model_validate(trip), aviso=warning
     )
+
+
+@router.get(
+    '/{trip_id}',
+    response_model=TripDetailResponse,
+    summary='Consulta uma viagem completa',
+    responses={**UNAUTHORIZED_RESPONSE, **TRIP_NOT_FOUND_RESPONSE},
+)
+async def get_trip(
+    trip_id: TripIdPath, user: CurrentUser, service: TripServiceDep
+) -> TripDetailResponse:
+    """Devolve a viagem da conta com traçado, alternativas e relevo."""
+    trip = await service.get_trip(user.user.id, _trip_id_or_404(trip_id))
+    if trip is None:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND, detail=TRIP_NOT_FOUND
+        )
+    return TripDetailResponse(viagem=ViagemLegada.model_validate(trip))
 
 
 @router.delete(

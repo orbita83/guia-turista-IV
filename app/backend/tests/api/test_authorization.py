@@ -39,6 +39,7 @@ VISIT = {'atrativo_id': CATALOG_ATTRACTION, 'visitado': True}
 GPX = ('GET', '/api/v1/roteiros/{trip}/exportar/gpx')
 VISITS = ('PATCH', '/api/v1/roteiros/{trip}/visitas')
 DELETE_TRIP = ('DELETE', '/api/v1/roteiros/{trip}')
+DETAIL = ('GET', '/api/v1/roteiros/{trip}')
 
 
 async def _seed_trip(session: AsyncSession, user: User) -> dict[str, Any]:
@@ -77,6 +78,7 @@ def _request_kwargs(method: str) -> dict[str, Any]:
         ('POST', '/api/v1/roteiros/planejar'),
         ('POST', '/api/v1/roteiros/stream-guia'),
         ('GET', '/api/v1/roteiros/minhas-viagens'),
+        ('GET', '/api/v1/roteiros/{trip}'),
         ('GET', '/api/v1/roteiros/{trip}/exportar/gpx'),
         ('PATCH', '/api/v1/roteiros/{trip}/visitas'),
         ('DELETE', '/api/v1/roteiros/{trip}'),
@@ -149,7 +151,9 @@ async def test_conta_de_outro_usuario_retorna_403(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('route', [GPX, VISITS], ids=['gpx', 'visitas'])
+@pytest.mark.parametrize(
+    'route', [DETAIL, GPX, VISITS], ids=['consultar', 'gpx', 'visitas']
+)
 async def test_viagem_de_outro_usuario_retorna_404(
     api: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -270,6 +274,7 @@ async def test_minhas_viagens_retorna_200_so_com_as_proprias(
 @pytest.mark.parametrize(
     ('route', 'expected'),
     [
+        pytest.param(DETAIL, HTTPStatus.OK, id='consultar'),
         pytest.param(GPX, HTTPStatus.OK, id='gpx'),
         pytest.param(VISITS, HTTPStatus.OK, id='visitas'),
         pytest.param(DELETE_TRIP, HTTPStatus.NO_CONTENT, id='excluir'),

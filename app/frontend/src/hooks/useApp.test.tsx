@@ -10,6 +10,7 @@ import { PostRegisterLoginError } from './useAuth';
 const api = vi.hoisted(() => ({
   carregarSessao: vi.fn(),
   listarViagens: vi.fn(),
+  obterViagem: vi.fn(),
   criarViagem: vi.fn(),
   cadastrarUsuario: vi.fn(),
   entrarComSenha: vi.fn(),
@@ -80,6 +81,7 @@ describe('useApp telemetry lifecycle', () => {
     localStorage.clear();
     api.carregarSessao.mockResolvedValue({ usuario, google_client_id: '', ufs: ['PE'] });
     api.listarViagens.mockResolvedValue({ viagens: [] });
+    api.obterViagem.mockImplementation(async (id: string) => ({ ...viagem, id }));
     api.verificarSaudeApi.mockResolvedValue(true);
     api.obterTelemetriaOperacional.mockResolvedValue({ uptimeSeconds: 2, totalPersistedTrips: 0 });
   });
@@ -125,9 +127,9 @@ describe('useApp telemetry lifecycle', () => {
     });
     expect(result.current.activeTripForm).toEqual(form);
     const historica = { ...viagem, id: 'trip-antiga' };
-    act(() => result.current.selectTrip(historica));
+    await act(async () => result.current.selectTrip(historica));
     expect(result.current.activeTripForm).toBeNull();
-    act(() => result.current.selectTrip(viagem));
+    await act(async () => result.current.selectTrip(viagem));
     expect(result.current.activeTripForm).toEqual(form);
   });
 
@@ -137,8 +139,50 @@ describe('useApp telemetry lifecycle', () => {
     api.listarViagens.mockResolvedValue({ viagens: [historical] });
     const { result } = renderHook(() => useApp());
     await waitFor(() => expect(result.current.data.viagens).toHaveLength(1));
-    act(() => result.current.selectTrip(result.current.data.viagens[0]));
+    api.obterViagem.mockResolvedValue(historical);
+    await act(async () => result.current.selectTrip(result.current.data.viagens[0]));
     expect(result.current.activeTripForm).toEqual(parametros);
+  });
+
+  it('busca a viagem completa só ao selecionar e reaproveita a resposta', async () => {
+    const completa = { ...viagem, percurso: { ...viagem.percurso, geometria: [[0, 0]] } };
+    api.listarViagens.mockResolvedValue({ viagens: [viagem] });
+    api.obterViagem.mockResolvedValue(completa);
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.data.viagens).toHaveLength(1));
+    expect(api.obterViagem).not.toHaveBeenCalled();
+
+    await act(async () => result.current.selectTrip(viagem));
+    await act(async () => result.current.selectTrip(viagem));
+
+    expect(result.current.activeTrip).toEqual(completa);
+    expect(api.obterViagem).toHaveBeenCalledOnce();
+  });
+
+  it('avisa e mantém a tela quando a viagem não pode ser aberta', async () => {
+    api.listarViagens.mockResolvedValue({ viagens: [viagem] });
+    api.obterViagem.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.data.viagens).toHaveLength(1));
+
+    await act(async () => result.current.selectTrip(viagem));
+
+    expect(result.current.activeTrip).toBeNull();
+    expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Não foi possível abrir/);
+  });
+
+  it('ignora a resposta atrasada de uma seleção substituída', async () => {
+    const lenta = deferred<typeof viagem>();
+    const outra = { ...viagem, id: 'trip-2' };
+    api.obterViagem.mockReturnValueOnce(lenta.promise).mockResolvedValueOnce(outra);
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await act(async () => result.current.selectTrip(viagem));
+    await act(async () => result.current.selectTrip(outra));
+    await act(async () => lenta.resolve(viagem));
+
+    expect(result.current.activeTrip).toEqual(outra);
   });
 
   it('preserva o perfil Google, isola o histórico visitante e restaura pela sessão', async () => {
@@ -729,6 +773,7 @@ describe('useApp autenticação local, renovação e 401', () => {
     api.carregarSessao.mockResolvedValue({ usuario: null, google_client_id: '', ufs: ['PE'] });
     api.renovarSessao.mockResolvedValue({ expiresInSeconds: 1800 });
     api.listarViagens.mockResolvedValue({ viagens: [] });
+    api.obterViagem.mockImplementation(async (id: string) => ({ ...viagem, id }));
     api.verificarSaudeApi.mockResolvedValue(true);
     api.obterTelemetriaOperacional.mockResolvedValue({ uptimeSeconds: 10, totalPersistedTrips: 0 });
   });

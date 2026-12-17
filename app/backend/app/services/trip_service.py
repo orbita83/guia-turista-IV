@@ -15,6 +15,12 @@ from app.services.atrativos import enriquecer_viagem_legada
 
 logger = logging.getLogger(__name__)
 
+_HEAVY_ROUTE_FIELDS = frozenset({
+    'geometria',
+    'alternativas',
+    'altimetria',
+    'perfilElevacao',
+})
 _EXPORT_SCHEMA_VERSION = '1.0'
 _EXPORT_DESCRIPTION = (
     'Base consolidada de roteiros turísticos e telemetria por usuário'
@@ -79,6 +85,19 @@ def _serialize_trip(trip: Trip, visited_ids: list[str]) -> dict[str, Any]:
     return data
 
 
+def _summarize_trip(trip: dict[str, Any]) -> dict[str, Any]:
+    """Remove o traçado e o relevo, que só a viagem completa publica."""
+    summary = {key: value for key, value in trip.items() if key != 'rotas'}
+    route = summary.get('percurso')
+    if isinstance(route, dict):
+        summary['percurso'] = {
+            key: value
+            for key, value in route.items()
+            if key not in _HEAVY_ROUTE_FIELDS
+        }
+    return summary
+
+
 def _ensure_known_attraction(trip: Trip, attraction_id: str) -> None:
     """Valida se o atrativo pertence à lista da viagem enriquecida."""
     snapshot = deepcopy(trip.payload)
@@ -109,9 +128,20 @@ class TripService:
         self._session = session
         self._trips = trips
 
-    async def list_trips(self, user_id: int) -> list[dict[str, Any]]:
-        """Lista viagens do usuário da mais recente para a mais antiga."""
-        trips = await self._trips.list_for_user(user_id)
+    async def list_trip_summaries(
+        self, user_id: int, *, offset: int, limit: int
+    ) -> list[dict[str, Any]]:
+        """Lista uma página de viagens sem traçado nem relevo."""
+        trips = await self.list_trips(user_id, offset=offset, limit=limit)
+        return [_summarize_trip(trip) for trip in trips]
+
+    async def list_trips(
+        self, user_id: int, *, offset: int = 0, limit: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Lista viagens completas, da mais recente para a mais antiga."""
+        trips = await self._trips.list_for_user(
+            user_id, offset=offset, limit=limit
+        )
         visits_by_trip = (
             await self._trips.list_visited_attraction_ids_for_trips([
                 trip.id for trip in trips

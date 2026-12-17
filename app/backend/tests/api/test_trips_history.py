@@ -311,3 +311,90 @@ def test_remover_viagem_de_outro_usuario_responde_204_sem_apagar(
     assert [
         t['id'] for t in stored_trips(db_session_factory, owner['id'])
     ] == [trip['id']]
+
+
+def _heavy_trip(label: str) -> dict[str, object]:
+    geometry = [[-8.0 + i / 10000, -35.0] for i in range(3000)]
+    return {
+        'origem': label,
+        'destino': 'Natal - RN',
+        'percurso': {
+            'distancia': '290 km',
+            'tempo': '4h',
+            'geometria': geometry,
+            'alternativas': [{'geometria': geometry}],
+            'altimetria': {'pontos': geometry},
+            'perfilElevacao': geometry,
+        },
+        'rotas': [{'coordenadas': geometry}],
+    }
+
+
+def test_lista_de_cinco_viagens_nao_leva_tracado_nem_relevo(
+    client: TestClient, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    user = client.post('/api/v1/auth/visitor').json()['usuario']
+    for index in range(5):
+        seed_trip(db_session_factory, user['id'], _heavy_trip(f'T{index}'))
+
+    response = client.get('/api/v1/roteiros/minhas-viagens')
+
+    assert len(response.content) < 50_000
+    trips = response.json()['viagens']
+    assert len(trips) == 5
+    assert all('rotas' not in trip for trip in trips)
+    assert trips[0]['percurso'] == {'distancia': '290 km', 'tempo': '4h'}
+
+
+def test_viagem_consultada_por_id_vem_completa(
+    client: TestClient, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    user = client.post('/api/v1/auth/visitor').json()['usuario']
+    seeded = seed_trip(db_session_factory, user['id'], _heavy_trip('Recife'))
+
+    response = client.get(f'/api/v1/roteiros/{seeded["id"]}')
+
+    assert response.status_code == 200
+    assert response.json()['viagem']['percurso'] == seeded['percurso']
+    assert response.json()['viagem']['rotas'] == seeded['rotas']
+
+
+@pytest.mark.parametrize(
+    'trip_id', ['nao-e-uuid', '00000000-0000-0000-0000-000000000000']
+)
+def test_consultar_viagem_inexistente_retorna_404(
+    client: TestClient, trip_id: str
+) -> None:
+    client.post('/api/v1/auth/visitor')
+
+    response = client.get(f'/api/v1/roteiros/{trip_id}')
+
+    assert response.status_code == 404
+    assert response.json() == {'detail': 'Roteiro não encontrado.'}
+
+
+def test_lista_pagina_da_mais_recente_para_a_mais_antiga(
+    client: TestClient, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    user = client.post('/api/v1/auth/visitor').json()['usuario']
+    ids = [
+        seed_trip(db_session_factory, user['id'], {'origem': str(n)})['id']
+        for n in range(3)
+    ]
+
+    response = client.get('/api/v1/roteiros/minhas-viagens?offset=1&limit=1')
+
+    assert [trip['id'] for trip in response.json()['viagens']] == [ids[1]]
+
+
+@pytest.mark.parametrize(
+    'query', ['offset=-1', 'limit=0', 'limit=101', 'pagina=2']
+)
+def test_paginacao_invalida_retorna_422(
+    client: TestClient, query: str
+) -> None:
+    client.post('/api/v1/auth/visitor')
+
+    response = client.get(f'/api/v1/roteiros/minhas-viagens?{query}')
+
+    assert response.status_code == 422
