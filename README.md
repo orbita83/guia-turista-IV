@@ -55,6 +55,15 @@ npm run dev
 Acesse a SPA em `http://localhost:5173`. A API FastAPI roda em
 `http://localhost:8001`; sua documentação OpenAPI fica em `/docs`.
 
+#### Alternativa: API e banco em contêineres
+
+```bash
+docker compose up -d --build
+```
+
+Sobe o PostgreSQL e a API (porta 8001) já com o esquema migrado. Logs, parada e remoção de dados estão em
+[`docs/operacao/execucao-e-runbook.md`](docs/operacao/execucao-e-runbook.md#subida-com-docker).
+
 ---
 
 ## 📂 Estrutura do Projeto

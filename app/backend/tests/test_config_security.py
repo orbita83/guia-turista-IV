@@ -1,7 +1,9 @@
+from pathlib import PurePosixPath
+
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.core.config import Settings, find_repository_root
 
 
 def test_api_nao_inicia_sem_secret_key(monkeypatch) -> None:
@@ -61,3 +63,21 @@ def test_database_url_rejects_empty_value(
     monkeypatch.setenv('DATABASE_URL', '   ')
     with pytest.raises(ValueError, match='DATABASE_URL'):
         Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    ('module_file', 'expected_root'),
+    [
+        (
+            '/repo/app/backend/app/core/config.py',
+            '/repo',
+        ),
+        ('/app/app/core/config.py', '/app'),
+    ],
+)
+def test_find_repository_root_resolve_monorepo_e_imagem(
+    module_file: str, expected_root: str
+) -> None:
+    root = find_repository_root(PurePosixPath(module_file))
+
+    assert root.as_posix() == expected_root
