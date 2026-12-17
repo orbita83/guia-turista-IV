@@ -4,20 +4,21 @@ Arquitetura do backend: estado atual, alvo e caminho entre os dois. As regras ci
 
 ## 1. Estado atual
 
-FastAPI em Python 3.12, sem banco de dados.
+FastAPI em Python 3.14, sem banco de dados.
 
 | Módulo | Responsabilidade |
 | --- | --- |
 | `app/main.py` | Criação da aplicação, `lifespan`, CORS, sessão, métricas, probes |
 | `app/core/config.py` | `Settings`, leitura do `.env` da raiz |
-| `app/core/dependencies.py` | Cliente HTTP, storage, circuit breakers e usuário atual |
-| `app/core/storage.py` | `TripStorage`: contas em `viagens.json`, visitantes e sessões em memória |
+| `app/dependencies.py` | Composição e apelidos `Annotated`: cliente HTTP, configuração, circuit breakers, sessão do banco, `TripService` e usuário atual |
 | `app/core/circuit_breaker.py` | Disjuntores `weather` e `guide` |
 | `app/core/operational.py`, `stream_metrics.py` | Indicadores operacionais e métricas SSE |
 | `app/routers/auth.py` | Google, visitante, restauração, sessão e logout, com cookie |
 | `app/routers/trips.py` | Planejar, listar, excluir, marcar visita, exportar GPX |
 | `app/routers/streaming.py` | SSE do guia |
 | `app/services/trips.py` | Pipeline de planejamento |
+| `app/services/trip_service.py` | Viagens no PostgreSQL, visitas e gravação em segundo plano |
+| `app/services/sessions.py` | Tempo de sessão e validade do visitante |
 | `app/services/integrations.py` | Google, geocodificação, clima e rota |
 | `app/services/guide.py` | Gemini, validação e contingência |
 | `app/services/altimetria_service.py`, `postos_service.py`, `custos_service.py`, `gpx.py` | Altimetria, autonomia, custos e GPX |
@@ -34,7 +35,7 @@ FastAPI em Python 3.12, sem banco de dados.
 | Autenticação | JWT HS256 (PyJWT), Argon2 (`pwdlib`) |
 | Qualidade | Ruff, mypy, pytest |
 | Testes | `testcontainers`, `factory-boy`, `freezegun`, `respx` |
-| Execução | Docker Compose |
+| Execução | Docker Compose local; GuaraCloud em produção |
 
 ```text
 guia-turista-IV/
@@ -119,6 +120,8 @@ Os testes substituem apenas `get_session_factory`. Isso cobre as requisições e
 ```mermaid
 erDiagram
     users ||--o{ trips : possui
+    trips ||--o{ visited_attractions : registra
+    users |o--o{ users : restaura
     users {
         int id PK
         string name
@@ -128,6 +131,7 @@ erDiagram
         string google_sub UK "só google"
         string picture_url "nulo"
         timestamptz expires_at "só visitante"
+        int restores_user_id FK "só visitante, nulo"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -137,15 +141,19 @@ erDiagram
         string origin
         string destination
         jsonb payload
-        text_array visited_attraction_ids
         timestamptz created_at
+    }
+    visited_attractions {
+        uuid trip_id PK, FK "ON DELETE CASCADE"
+        string attraction_id PK
+        timestamptz visited_at
     }
 ```
 
 - `ck_users_kind_credentials` garante a credencial de cada tipo: senha e e-mail para `local`, `google_sub` para `google`, `expires_at` para `visitante`.
 - `kind` usa `Enum(..., native_enum=False, create_constraint=True)`, para que um valor novo não exija alterar um tipo do PostgreSQL.
 - `payload` guarda o retrato da viagem no formato JSON publicado. Campo usado em filtro, ordenação ou escrita isolada vira coluna.
-- `origin`, `destination` e `visited_attraction_ids` têm a coluna como fonte da verdade. O service monta a resposta a partir dela.
+- `origin` e `destination` têm a coluna como fonte da verdade, e `atrativos_visitados_ids` vem de `visited_attractions`. O service monta a resposta a partir deles.
 - Índices: `trips(user_id, created_at)` para a listagem e `users(expires_at)` para a limpeza.
 - `usuario.id` continua texto no JSON; a conversão ocorre no schema.
 
@@ -160,8 +168,8 @@ sequenceDiagram
     participant D as PostgreSQL
     C->>A: POST /auth/token, /auth/google ou /auth/visitor
     A->>D: localiza ou cria o usuário
-    A-->>C: access_token, token_type
-    C->>A: requisição com Authorization: Bearer
+    A-->>C: access_token no corpo e em cookie HttpOnly
+    C->>A: requisição com cookie ou Authorization: Bearer
     A->>A: valida assinatura e validade
     A->>D: busca usuário por sub
     A-->>C: resposta, ou 401
@@ -174,9 +182,15 @@ sequenceDiagram
 | `sub` | `str(user.id)` |
 | Validade | `ACCESS_TOKEN_EXPIRE_MINUTES`, padrão 30 |
 | Validade do visitante | a menor entre a padrão e `expires_at` |
-| Renovação | exige token ainda válido; nunca ultrapassa `expires_at` |
+| `auth_time` | instante do login, preservado na renovação |
+| Renovação | exige token ainda válido; até 8 horas depois de `auth_time` e nunca além de `expires_at` |
+| Corpo da resposta | `access_token`, `token_type`, `expires_in` |
+| Cookie | `guia_access_token`, `HttpOnly`, `SameSite=Lax`, `Path=/api/v1`, `Secure` por configuração |
+| Precedência | com cookie e Bearer na mesma requisição, vale o Bearer |
 | `tokenUrl` | `/api/v1/auth/token` |
 | `refreshUrl` | `/api/v1/auth/refresh_token` |
+
+A SPA usa o cookie e nunca lê o token. Swagger e outros clientes usam `Authorization: Bearer`. As duas formas passam pela mesma dependência `CurrentUser`.
 
 `sub` usa o `id` porque visitante não tem e-mail e porque a troca de e-mail não pode invalidar ou transferir um token.
 
@@ -184,6 +198,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | `POST /usuarios/` | 201 | 201 | 201 |
 | `GET /usuarios/me` | 401 | não se aplica | 200 |
+| `GET /usuarios/{id}` | 401 | 403 | 200 |
 | `PUT /usuarios/{id}` | 401 | 403 | 200 |
 | `DELETE /usuarios/{id}` | 401 | 403 | 204 |
 | `POST /auth/refresh_token` | 401 | não se aplica | 200 |
@@ -222,11 +237,15 @@ A resposta já começou quando o provedor falha, portanto o erro vai no evento `
 - **Um worker.** A trava de requisições ativas, os disjuntores e as métricas são locais ao processo.
 - **Windows.** O psycopg assíncrono não funciona no `ProactorEventLoop`. Com recarga automática a API funciona; sem ela, use `uvicorn app.main:app --loop asyncio:SelectorEventLoop`. O `conftest.py` aplica `WindowsSelectorEventLoopPolicy` quando `sys.platform == 'win32'`.
 - **Alembic síncrono.** A URL `postgresql+psycopg://` atende aos dois modos; o `env.py` não precisa de engine assíncrona.
+- **`DATABASE_URL`.** `Settings` converte `postgres://` e `postgresql://` para `postgresql+psycopg://`, para aceitar a URL de provedores de hospedagem.
+- **Escape no Alembic.** `set_main_option` interpreta `%`. O `env.py` troca `%` por `%%` na URL.
+- **Pool do banco gerenciado.** A engine usa `connect_args={'prepare_threshold': None}`, para não depender de prepared statements entre transações.
+- **Um endereço.** Em produção, o nginx do site encaminha `/api`, `/docs` e os probes para a API privada. Por isso o cookie `SameSite=Lax` funciona, e o Uvicorn confia nos cabeçalhos do proxy.
 - **Caminho do `.env`.** `config.py` usa `parents[4]`. Dentro da imagem, em `/app/app/core/config.py`, esse índice não existe e a importação falha com `IndexError`. A fase 5 depende dessa correção.
 
 ## 8. Fases da migração
 
-Cada fase tem issue, plano e PR próprios e termina com a aplicação funcionando. Uma fase não começa antes de a anterior chegar a `development`.
+As fases agrupam as sub-issues da issue mestra. A ordem de execução é a das dependências declaradas em cada sub-issue, e sub-issues sem dependência entre si podem andar em paralelo. Cada sub-issue tem plano e PR próprios e termina com a aplicação funcionando.
 
 ### Fase 1: ferramentas
 
@@ -250,8 +269,8 @@ Verificado em cópia do projeto: os 422 testes passam em Python 3.14 com as depe
 ### Fase 3: banco
 
 - Adicionar o serviço `banco` ao `compose.yaml`, os models, o Alembic e os repositories.
-- Migrar viagens, contas Google e visitantes; manter o cookie de sessão.
-- Remover `TripStorage`, `filelock` e `viagens.json`. O registro de sessões em memória vai para um módulo próprio e sai na fase 4.
+- Migrar as viagens depois que os três tipos de conta existirem em `users` (fase 4).
+- ~~Remover `TripStorage`, `filelock` e `viagens.json`~~ (feito na #30).
 - Fazer `/readyz` verificar a conexão com o banco.
 
 **Pronto quando:** os testes de histórico passam no PostgreSQL e a viagem sobrevive ao reinício da API.
@@ -260,15 +279,17 @@ Verificado em cópia do projeto: os 422 testes passam em Python 3.14 com as depe
 
 - Criar cadastro, conta, login por e-mail e renovação.
 - Fazer Google e visitante emitirem JWT; remover `SessionMiddleware` e `itsdangerous`.
-- Liberar `Authorization` e `PUT` no CORS e desativar credenciais por cookie.
-- Ajustar o cliente do frontend no mesmo PR.
+- Liberar `Authorization` e `PUT` no CORS, mantendo as credenciais para o cookie.
+- Acrescentar cadastro, login e renovação na SPA.
 
 **Pronto quando:** cada célula da tabela de autorização tem teste, e a SPA funciona com os três tipos de conta.
 
-### Fase 5: contêiner da API
+### Fase 5: contêineres e deploy
 
 - Criar `Dockerfile`, `.dockerignore`, `entrypoint.sh` e o serviço `api`.
 - Corrigir a resolução de caminhos de `config.py`.
+- Criar a imagem do site com nginx e o serviço `web`.
+- Publicar `web`, `api` e PostgreSQL na GuaraCloud.
 
 **Pronto quando:** `docker compose down -v` seguido de `docker compose up -d --build` entrega a API migrada e saudável. O `down -v` apaga os dados locais e exige autorização do desenvolvedor.
 
@@ -279,7 +300,7 @@ Referência para a fase 1, em `app/backend/pyproject.toml`:
 ```toml
 [tool.ruff]
 line-length = 79
-extend-exclude = ['migrations']
+extend-exclude = ['migrations', '*.md']
 
 [tool.ruff.lint]
 preview = true
@@ -320,28 +341,20 @@ post_test = 'coverage html'
 | ID | Local | Problema | Fase |
 | --- | --- | --- | --- |
 | D-01 | `core/config.py` | `SECRET_KEY` tem valor aleatório padrão: cada reinício invalida os acessos e esconde erro de configuração | 4 |
-| D-02 | `core/storage.py` | `core` importa `services` | 2 |
-| D-03 | `routers/streaming.py` | Código de produção consulta `dependency_overrides` | 2 |
-| D-04 | `routers/trips.py` | Schema `AttractionVisitUpdate` declarado no router | 2 |
-| D-05 | `routers/roteiros.py` | Alias sem uso | 2 |
-| D-06 | `routers/auth.py`, `routers/streaming.py` | Cálculo de tempo de sessão duplicado | 2 |
 | D-07 | `services/trips.py` | `plan_trip` concentra todo o pipeline e recebe `persist` como booleano | plano próprio |
 | D-08 | `routers/trips.py` | Trava e estado de requisições em variáveis de módulo | plano próprio |
-| D-09 | `routers`, `main.py` | 21 usos de `Depends()` com `noqa: B008` | 2 |
 | D-10 | `services/postos_service.py`, `altimetria_service.py` | `except Exception` amplo em cálculo e leitura de resposta | plano próprio |
 | D-11 | `docs/arquitetura/backend.md` | Descreve módulos que não existem | a cada fase |
 | D-12 | `docs/README.md` | Aponta para uma fonte que não está em `docs/` | 1 |
 
-## 11. Decisões em aberto
+## 11. Decisões tomadas
 
-São do desenvolvedor. O agente apresenta a proposta no plano da fase e não a aplica sem aprovação.
-
-| ID | Questão | Proposta | Fase |
-| --- | --- | --- | --- |
-| Q-01 | Como voltar do modo visitante para a conta Google sem cookie (RN-AUT-002 e 003) | O cliente guarda o token Google e volta a usá-lo enquanto for válido; `/auth/restore-google` é removida | 4 |
-| Q-02 | Efeito do logout, já que JWT não é revogável por si | Visitante: a linha é removida. Contas: o cliente descarta o token, que vence em até 30 minutos | 4 |
-| Q-03 | Mesmo e-mail em conta local e Google | Responder 409, sem vínculo automático | 4 |
-| Q-04 | Quem pode alterar a conta por `PUT` | Só conta `local`; as demais recebem 403 | 4 |
-| Q-05 | Renovação sem limite mantém válido para sempre um token vazado | Claim `auth_time` e limite de 8 horas desde o login | 4 |
-| Q-06 | Onde o frontend guarda o token | `sessionStorage` | 4 |
-| Q-07 | Importar `viagens.json` locais para o banco | Não importar; são dados de desenvolvimento | 3 |
+| ID | Questão | Decisão |
+| --- | --- | --- |
+| Q-01 | Voltar do modo visitante para a conta Google | O visitante guarda `restores_user_id`; `/auth/restore-google` emite token para essa conta enquanto ele for válido |
+| Q-02 | Logout sem revogar JWT | Apaga o cookie e remove o visitante. Token de conta copiado antes vale até vencer, no máximo 30 minutos |
+| Q-03 | Mesmo e-mail em conta local e Google | 409, sem vínculo automático |
+| Q-04 | Quem altera a conta por `PUT` | Só conta `local`; as demais recebem 403 |
+| Q-05 | Limite da renovação | 8 horas desde o login, pela claim `auth_time` |
+| Q-06 | Onde a SPA guarda o token | Cookie `HttpOnly`; nunca no JavaScript |
+| Q-07 | Importar `viagens.json` | Não |

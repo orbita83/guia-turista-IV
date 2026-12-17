@@ -1,15 +1,20 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import type { PlanTripResponse } from '../services/api';
+import { ApiError, type PlanTripResponse } from '../services/api';
 import { SAVED_GOOGLE_USER_KEY } from '../services/savedGoogleUser';
 import { available, unavailable } from '../test/telemetryFixtures';
 import { useApp } from './useApp';
+import { PostRegisterLoginError } from './useAuth';
 
 const api = vi.hoisted(() => ({
   carregarSessao: vi.fn(),
   listarViagens: vi.fn(),
+  obterViagem: vi.fn(),
   criarViagem: vi.fn(),
+  cadastrarUsuario: vi.fn(),
+  entrarComSenha: vi.fn(),
+  renovarSessao: vi.fn(),
   autenticarComGoogle: vi.fn(),
   restaurarGoogle: vi.fn(),
   entrarComoVisitante: vi.fn(),
@@ -76,6 +81,7 @@ describe('useApp telemetry lifecycle', () => {
     localStorage.clear();
     api.carregarSessao.mockResolvedValue({ usuario, google_client_id: '', ufs: ['PE'] });
     api.listarViagens.mockResolvedValue({ viagens: [] });
+    api.obterViagem.mockImplementation(async (id: string) => ({ ...viagem, id }));
     api.verificarSaudeApi.mockResolvedValue(true);
     api.obterTelemetriaOperacional.mockResolvedValue({ uptimeSeconds: 2, totalPersistedTrips: 0 });
   });
@@ -121,9 +127,9 @@ describe('useApp telemetry lifecycle', () => {
     });
     expect(result.current.activeTripForm).toEqual(form);
     const historica = { ...viagem, id: 'trip-antiga' };
-    act(() => result.current.selectTrip(historica));
+    await act(async () => result.current.selectTrip(historica));
     expect(result.current.activeTripForm).toBeNull();
-    act(() => result.current.selectTrip(viagem));
+    await act(async () => result.current.selectTrip(viagem));
     expect(result.current.activeTripForm).toEqual(form);
   });
 
@@ -133,8 +139,50 @@ describe('useApp telemetry lifecycle', () => {
     api.listarViagens.mockResolvedValue({ viagens: [historical] });
     const { result } = renderHook(() => useApp());
     await waitFor(() => expect(result.current.data.viagens).toHaveLength(1));
-    act(() => result.current.selectTrip(result.current.data.viagens[0]));
+    api.obterViagem.mockResolvedValue(historical);
+    await act(async () => result.current.selectTrip(result.current.data.viagens[0]));
     expect(result.current.activeTripForm).toEqual(parametros);
+  });
+
+  it('busca a viagem completa só ao selecionar e reaproveita a resposta', async () => {
+    const completa = { ...viagem, percurso: { ...viagem.percurso, geometria: [[0, 0]] } };
+    api.listarViagens.mockResolvedValue({ viagens: [viagem] });
+    api.obterViagem.mockResolvedValue(completa);
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.data.viagens).toHaveLength(1));
+    expect(api.obterViagem).not.toHaveBeenCalled();
+
+    await act(async () => result.current.selectTrip(viagem));
+    await act(async () => result.current.selectTrip(viagem));
+
+    expect(result.current.activeTrip).toEqual(completa);
+    expect(api.obterViagem).toHaveBeenCalledOnce();
+  });
+
+  it('avisa e mantém a tela quando a viagem não pode ser aberta', async () => {
+    api.listarViagens.mockResolvedValue({ viagens: [viagem] });
+    api.obterViagem.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.data.viagens).toHaveLength(1));
+
+    await act(async () => result.current.selectTrip(viagem));
+
+    expect(result.current.activeTrip).toBeNull();
+    expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Não foi possível abrir/);
+  });
+
+  it('ignora a resposta atrasada de uma seleção substituída', async () => {
+    const lenta = deferred<typeof viagem>();
+    const outra = { ...viagem, id: 'trip-2' };
+    api.obterViagem.mockReturnValueOnce(lenta.promise).mockResolvedValueOnce(outra);
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await act(async () => result.current.selectTrip(viagem));
+    await act(async () => result.current.selectTrip(outra));
+    await act(async () => lenta.resolve(viagem));
+
+    expect(result.current.activeTrip).toEqual(outra);
   });
 
   it('preserva o perfil Google, isola o histórico visitante e restaura pela sessão', async () => {
@@ -706,5 +754,417 @@ describe('useApp GPS suggestions', () => {
       await current;
     });
     expect(result.current.visitasPorViagem['trip-1']).toEqual(['a']);
+  });
+});
+
+describe('useApp autenticação local, renovação e 401', () => {
+  const localUser = {
+    id: 'local-1',
+    nome: 'Ana Silva',
+    email: 'ana@example.com',
+    foto: '',
+    tipo: 'local' as const,
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    api.carregarSessao.mockResolvedValue({ usuario: null, google_client_id: '', ufs: ['PE'] });
+    api.renovarSessao.mockResolvedValue({ expiresInSeconds: 1800 });
+    api.listarViagens.mockResolvedValue({ viagens: [] });
+    api.obterViagem.mockImplementation(async (id: string) => ({ ...viagem, id }));
+    api.verificarSaudeApi.mockResolvedValue(true);
+    api.obterTelemetriaOperacional.mockResolvedValue({ uptimeSeconds: 10, totalPersistedTrips: 0 });
+  });
+
+  it('cadastra, autentica automaticamente e carrega a sessão local sem gravar token', async () => {
+    api.cadastrarUsuario.mockResolvedValue(localUser);
+    api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 1800 });
+    api.carregarSessao
+      .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+      .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+    api.listarViagens.mockResolvedValue({ viagens: [viagem] });
+
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.registerWithPassword({
+        nome: 'Ana Silva',
+        email: 'ana@example.com',
+        senha: 'segredo-seguro',
+      });
+    });
+
+    expect(api.cadastrarUsuario).toHaveBeenCalledWith({
+      nome: 'Ana Silva',
+      email: 'ana@example.com',
+      senha: 'segredo-seguro',
+    });
+    expect(api.entrarComSenha).toHaveBeenCalledWith({
+      email: 'ana@example.com',
+      senha: 'segredo-seguro',
+    });
+    expect(result.current.data.usuario).toEqual(localUser);
+    expect(result.current.data.viagens).toEqual([viagem]);
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('sinaliza PostRegisterLoginError se o login automático falhar após cadastro', async () => {
+    api.cadastrarUsuario.mockResolvedValue(localUser);
+    api.entrarComSenha.mockRejectedValueOnce(new ApiError('Serviço indisponível', 503));
+
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await expect(
+      act(async () => {
+        await result.current.registerWithPassword({
+          nome: 'Ana Silva',
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      }),
+    ).rejects.toBeInstanceOf(PostRegisterLoginError);
+  });
+
+  it('renova sessão proativamente antes do vencimento e encerra ao receber 401', async () => {
+    vi.useFakeTimers();
+    try {
+      api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 60 });
+      api.carregarSessao
+        .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+        .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+      api.renovarSessao
+        .mockResolvedValueOnce({ expiresInSeconds: 60 })
+        .mockRejectedValueOnce(new ApiError('Token expirado', 401));
+
+      const { result } = renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.loginWithPassword({
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      });
+      expect(result.current.data.usuario).toEqual(localUser);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(47_999);
+      });
+      expect(api.renovarSessao).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(48_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+      expect(result.current.data.usuario).toBeNull();
+      expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Sua sessão expirou/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('volta para entrada com aviso ao receber 401 em operação autenticada', async () => {
+    api.carregarSessao.mockResolvedValue({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+    api.criarViagem.mockRejectedValueOnce(new ApiError('Não autorizado', 401));
+
+    const { result } = renderHook(() => useApp());
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.submitTrip(form);
+    });
+
+    expect(result.current.data.usuario).toBeNull();
+    expect(result.current.data.viagens).toEqual([]);
+    expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Sua sessão expirou/);
+  });
+
+  it('restaura timer de renovação em sessão local carregada via cookie sem token_expires_in', async () => {
+    vi.useFakeTimers();
+    try {
+      api.carregarSessao.mockResolvedValue({
+        usuario: localUser,
+        google_client_id: '',
+        ufs: ['PE'],
+      });
+      api.renovarSessao
+        .mockResolvedValueOnce({ expiresInSeconds: 60 })
+        .mockResolvedValueOnce({ expiresInSeconds: 60 });
+
+      renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(47_999);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('usa token_expires_in da sessão sem disparar renovação imediata extra', async () => {
+    vi.useFakeTimers();
+    try {
+      api.carregarSessao.mockResolvedValue({
+        usuario: localUser,
+        google_client_id: '',
+        ufs: ['PE'],
+        token_expires_in: 60,
+      });
+      api.renovarSessao.mockResolvedValue({ expiresInSeconds: 60 });
+
+      renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(api.renovarSessao).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(47_999);
+      });
+      expect(api.renovarSessao).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('não dispara renovação JWT automática para sessão visitante sem token_expires_in', async () => {
+    vi.useFakeTimers();
+    try {
+      api.carregarSessao.mockResolvedValue({
+        usuario,
+        google_client_id: '',
+        ufs: ['PE'],
+      });
+
+      renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(api.renovarSessao).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retenta renovação com backoff após falha transitória e retoma o ciclo normal', async () => {
+    vi.useFakeTimers();
+    try {
+      api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 60 });
+      api.carregarSessao
+        .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+        .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+      api.renovarSessao
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce({ expiresInSeconds: 60 })
+        .mockResolvedValueOnce({ expiresInSeconds: 60 });
+
+      const { result } = renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.loginWithPassword({
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(48_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+      expect(result.current.data.usuario).toEqual(localUser);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_999);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(48_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limita retentativas após falhas transitórias contínuas e exibe aviso sem deslogar', async () => {
+    vi.useFakeTimers();
+    try {
+      api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 1800 });
+      api.carregarSessao
+        .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+        .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+      api.renovarSessao.mockRejectedValue(new ApiError('Serviço indisponível', 503));
+
+      const { result } = renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.loginWithPassword({
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_740_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(4);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(5);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(5);
+      expect(result.current.data.usuario).toEqual(localUser);
+      expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Não foi possível renovar a sessão/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tenta renovar imediatamente ao receber evento online após falha transitória', async () => {
+    vi.useFakeTimers();
+    try {
+      api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 1800 });
+      api.carregarSessao
+        .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+        .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+      api.renovarSessao
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce({ expiresInSeconds: 60 })
+        .mockResolvedValueOnce({ expiresInSeconds: 60 });
+
+      const { result } = renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.loginWithPassword({
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_740_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(48_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('encerra a sessão se uma retentativa receber HTTP 401', async () => {
+    vi.useFakeTimers();
+    try {
+      api.entrarComSenha.mockResolvedValue({ expiresInSeconds: 60 });
+      api.carregarSessao
+        .mockResolvedValueOnce({ usuario: null, google_client_id: '', ufs: ['PE'] })
+        .mockResolvedValueOnce({ usuario: localUser, google_client_id: '', ufs: ['PE'] });
+      api.renovarSessao
+        .mockRejectedValueOnce(new ApiError('Serviço indisponível', 503))
+        .mockRejectedValueOnce(new ApiError('Token expirado', 401));
+
+      const { result } = renderHook(() => useApp());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.loginWithPassword({
+          email: 'ana@example.com',
+          senha: 'segredo-seguro',
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(48_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(1);
+      expect(result.current.data.usuario).toEqual(localUser);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(api.renovarSessao).toHaveBeenCalledTimes(2);
+      expect(result.current.data.usuario).toBeNull();
+      expect(result.current.toasts.at(-1)?.mensagem).toMatch(/Sua sessão expirou/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

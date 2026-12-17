@@ -15,37 +15,35 @@ from pydantic import (
 
 from app.schemas.roteiros import ParametrosVeiculo
 
-UFS_BRASIL: frozenset[str] = frozenset(
-    {
-        "AC",
-        "AL",
-        "AP",
-        "AM",
-        "BA",
-        "CE",
-        "DF",
-        "ES",
-        "GO",
-        "MA",
-        "MT",
-        "MS",
-        "MG",
-        "PA",
-        "PB",
-        "PR",
-        "PE",
-        "PI",
-        "RJ",
-        "RN",
-        "RS",
-        "RO",
-        "RR",
-        "SC",
-        "SP",
-        "SE",
-        "TO",
-    }
-)
+UFS_BRASIL: frozenset[str] = frozenset({
+    'AC',
+    'AL',
+    'AP',
+    'AM',
+    'BA',
+    'CE',
+    'DF',
+    'ES',
+    'GO',
+    'MA',
+    'MT',
+    'MS',
+    'MG',
+    'PA',
+    'PB',
+    'PR',
+    'PE',
+    'PI',
+    'RJ',
+    'RN',
+    'RS',
+    'RO',
+    'RR',
+    'SC',
+    'SP',
+    'SE',
+    'TO',
+})
 
 LIMITE_CIDADE = 80
 
@@ -55,10 +53,10 @@ def _normalizar_uf(valor: object) -> object:
         return valor
     uf = valor.strip().upper()
     if not uf:
-        return ""
+        return ''
     if uf not in UFS_BRASIL:
         raise ValueError(
-            f"UF inválida: {valor!r}. Informe uma das 27 siglas brasileiras válidas."
+            f'UF inválida: {valor!r}. Informe uma das 27 siglas brasileiras válidas.'
         )
     return uf
 
@@ -68,7 +66,9 @@ def _normalizar_cidade(valor: object) -> object:
         return valor
     cidade = valor.strip()
     if not cidade:
-        raise ValueError("O nome da cidade não pode ser vazio ou conter apenas espaços.")
+        raise ValueError(
+            'O nome da cidade não pode ser vazio ou conter apenas espaços.'
+        )
     return cidade
 
 
@@ -77,12 +77,12 @@ class TripCreateRequest(BaseModel):
 
     model_config = ConfigDict(
         json_schema_extra={
-            "examples": [
+            'examples': [
                 {
-                    "origem_cidade": "Recife",
-                    "origem_uf": "PE",
-                    "destino_cidade": "Salvador",
-                    "destino_uf": "BA",
+                    'origem_cidade': 'Recife',
+                    'origem_uf': 'PE',
+                    'destino_cidade': 'Salvador',
+                    'destino_uf': 'BA',
                 }
             ]
         }
@@ -92,50 +92,81 @@ class TripCreateRequest(BaseModel):
         ...,
         min_length=1,
         max_length=LIMITE_CIDADE,
-        description="Nome da cidade de origem, com acentos preservados",
+        description='Nome da cidade de origem, com acentos preservados',
     )
     origem_uf: str = Field(
-        default="",
+        default='',
         max_length=2,
-        description="Sigla da UF de origem; vazio mantém compatibilidade legada",
+        description='Sigla da UF de origem; vazio mantém compatibilidade legada',
     )
     destino_cidade: str = Field(
         ...,
         min_length=1,
         max_length=LIMITE_CIDADE,
-        description="Nome da cidade de destino, com acentos preservados",
+        description='Nome da cidade de destino, com acentos preservados',
     )
     destino_uf: str = Field(
-        default="",
+        default='',
         max_length=2,
-        description="Sigla da UF de destino; vazio mantém compatibilidade legada",
+        description='Sigla da UF de destino; vazio mantém compatibilidade legada',
     )
     duracao_dias: int | None = Field(default=None, ge=1, le=5, strict=True)
-    perfis: list[Literal['cultural', 'gastronomico', 'ecoturismo-aventura', 'familia', 'economico']] | None = Field(default=None, min_length=1, max_length=5)
+    perfis: (
+        list[
+            Literal[
+                'cultural',
+                'gastronomico',
+                'ecoturismo-aventura',
+                'familia',
+                'economico',
+            ]
+        ]
+        | None
+    ) = Field(default=None, min_length=1, max_length=5)
     propulsao: Literal['combustao', 'eletrico'] | None = None
     consumo_km_l: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    capacidade_tanque_l: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    preco_combustivel_l: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    eficiencia_km_kwh: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    capacidade_bateria_kwh: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    preco_energia_kwh: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    capacidade_tanque_l: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    preco_combustivel_l: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    eficiencia_km_kwh: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    capacidade_bateria_kwh: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    preco_energia_kwh: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
     passageiros: int | None = Field(default=None, ge=1, le=8, strict=True)
 
     @model_validator(mode='after')
     def validar_veiculo(self) -> TripCreateRequest:
-        names = ('propulsao', 'consumo_km_l', 'capacidade_tanque_l', 'preco_combustivel_l', 'eficiencia_km_kwh', 'capacidade_bateria_kwh', 'preco_energia_kwh')
+        names = (
+            'propulsao',
+            'consumo_km_l',
+            'capacidade_tanque_l',
+            'preco_combustivel_l',
+            'eficiencia_km_kwh',
+            'capacidade_bateria_kwh',
+            'preco_energia_kwh',
+        )
         if any(getattr(self, name) is not None for name in names):
             if self.propulsao is None:
                 raise ValueError('Informe a propulsão do veículo.')
-            ParametrosVeiculo.model_validate({name: getattr(self, name) for name in names})
+            ParametrosVeiculo.model_validate({
+                name: getattr(self, name) for name in names
+            })
         return self
 
-    @field_validator("origem_uf", "destino_uf", mode="before")
+    @field_validator('origem_uf', 'destino_uf', mode='before')
     @classmethod
     def validar_uf(cls, valor: object) -> object:
         return _normalizar_uf(valor)
 
-    @field_validator("origem_cidade", "destino_cidade", mode="before")
+    @field_validator('origem_cidade', 'destino_cidade', mode='before')
     @classmethod
     def validar_cidade(cls, valor: object) -> object:
         return _normalizar_cidade(valor)
@@ -144,9 +175,9 @@ class TripCreateRequest(BaseModel):
 class ModeloViagemLegado(BaseModel):
     """Base tolerante para leitura de viagens antigas, preservando campos extras."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra='allow')
 
-    @model_serializer(mode="wrap")
+    @model_serializer(mode='wrap')
     def serializar_campos_informados(self, handler: Any) -> dict[str, Any]:
         dados = handler(self)
         extras = set(self.__pydantic_extra__ or {})
@@ -158,12 +189,16 @@ class ModeloViagemLegado(BaseModel):
 
 
 class ClimaViagem(ModeloViagemLegado):
+    """Clima no destino, já formatado para exibição."""
+
     temperatura: str | None = None
     umidade: str | None = None
     vento: str | None = None
 
 
 class PercursoViagem(ModeloViagemLegado):
+    """Distância e tempo de carro da rota principal."""
+
     distancia: str | None = None
     tempo: str | None = None
 
@@ -182,9 +217,92 @@ class ViagemLegada(ModeloViagemLegado):
 
 
 class TripCreateResponse(BaseModel):
+    """Viagem planejada e um aviso quando algum provedor usou contingência."""
+
     viagem: ViagemLegada
     aviso: str | None = None
 
 
+class TripListQuery(BaseModel):
+    """Paginação da lista de viagens."""
+
+    model_config = ConfigDict(extra='forbid')
+
+    offset: int = Field(default=0, ge=0, description='Viagens a pular')
+    limit: int = Field(
+        default=100, ge=1, le=100, description='Máximo de viagens na página'
+    )
+
+
+class TripDetailResponse(BaseModel):
+    """Viagem completa, com traçado, alternativas e relevo."""
+
+    viagem: ViagemLegada
+
+
 class TripListResponse(BaseModel):
+    """Viagens salvas pela conta."""
+
     viagens: list[ViagemLegada]
+
+
+class TripExportResponse(BaseModel):
+    """Exportação da base legada restrita ao usuário ativo, sem perda de campos."""
+
+    model_config = ConfigDict(extra='allow')
+
+    versao_schema: str | None = None
+    descricao: str | None = None
+    atualizado_em: str | None = None
+    total_usuarios: int
+    total_roteiros: int
+    provedores: dict[str, Any] | None = None
+    usuarios: dict[str, Any]
+
+
+class AttractionVisitUpdate(BaseModel):
+    """Marca (`visitado: true`) ou desmarca um atrativo do roteiro."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            'examples': [
+                {
+                    'atrativo_id': 'abaiara-praca-igreja-matriz',
+                    'visitado': True,
+                }
+            ]
+        }
+    )
+
+    atrativo_id: str = Field(min_length=1, max_length=200)
+    visitado: bool
+
+    @field_validator('atrativo_id')
+    @classmethod
+    def normalize_attraction_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError('atrativo_id não pode ser vazio.')
+        return normalized
+
+
+class AttractionVisitResponse(BaseModel):
+    """Estado da marcação de visita depois da atualização."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            'examples': [
+                {
+                    'roteiro_id': '0b7e6a52-3f0c-4d8e-9a51-2c6f1d9e7b10',
+                    'atrativo_id': 'abaiara-praca-igreja-matriz',
+                    'visitado': True,
+                    'atrativos_visitados_ids': ['abaiara-praca-igreja-matriz'],
+                }
+            ]
+        }
+    )
+
+    roteiro_id: str
+    atrativo_id: str
+    visitado: bool
+    atrativos_visitados_ids: list[str]

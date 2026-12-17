@@ -2,14 +2,16 @@ import re
 import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from importlib import import_module
 from time import monotonic, perf_counter
 from typing import Any
 from uuid import uuid4
 
 import httpx
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -19,25 +21,58 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
-from starlette.concurrency import run_in_threadpool
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import Headers
-from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
-from app.core.dependencies import get_current_user
+from app.core.database import create_engine, create_session_factory
 from app.core.operational import operational_snapshot
-from app.core.storage import TripStorage
-from app.routers import auth, streaming, trips
+from app.dependencies import CurrentUser, SessionFactoryDep, TripServiceDep
+from app.routers import auth, streaming, tokens, trips, users
 
-REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+REQUEST_ID_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,64}')
+GZIP_MINIMUM_SIZE_BYTES = 1024
+
+API_DESCRIPTION = """
+Planeja viagens de carro pelo Brasil: rota, custos, clima, atrativos e um
+guia gerado por IA, com histórico salvo por conta.
+
+**Como testar por aqui:**
+
+1. Crie a conta em `POST /api/v1/usuarios/`.
+2. Clique em **Authorize** e informe o e-mail no campo `username` e a senha.
+3. Chame as rotas com cadeado, como `POST /api/v1/roteiros/planejar`.
+
+Erros sempre vêm no formato `{"detail": ...}`.
+"""
+
+OPENAPI_TAGS = [
+    {
+        'name': 'autenticação',
+        'description': 'Login por senha, Google ou visitante, e o token JWT.',
+    },
+    {
+        'name': 'usuarios',
+        'description': 'Cadastro e gestão da própria conta.',
+    },
+    {
+        'name': 'roteiros',
+        'description': 'Planejamento, histórico, guia em streaming e GPX.',
+    },
+    {
+        'name': 'operação',
+        'description': 'Saúde, prontidão e diagnóstico.',
+    },
+]
 
 
 def _build_stream_observer(registry: CollectorRegistry) -> Any:
     try:
-        module = import_module("app.core.stream_metrics")
-        cls = getattr(module, "StreamMetrics", None)
+        module = import_module('app.core.stream_metrics')
+        cls = getattr(module, 'StreamMetrics', None)
         return cls(registry) if cls is not None else None
     except ModuleNotFoundError:
         return None
@@ -47,32 +82,32 @@ def _build_stream_observer(registry: CollectorRegistry) -> Any:
 METRICS = CollectorRegistry()
 STREAM_METRICS = _build_stream_observer(METRICS)
 HTTP_REQUESTS = Counter(
-    "http_requests_total",
-    "Total de requisições HTTP.",
-    ["method", "path", "status"],
+    'http_requests_total',
+    'Total de requisições HTTP.',
+    ['method', 'path', 'status'],
     registry=METRICS,
 )
 HTTP_LATENCY = Histogram(
-    "http_request_duration_seconds",
-    "Latência das requisições HTTP em segundos.",
-    ["method", "path"],
+    'http_request_duration_seconds',
+    'Latência das requisições HTTP em segundos.',
+    ['method', 'path'],
     registry=METRICS,
 )
 BREAKER_OPEN = Gauge(
-    "circuit_breaker_open",
-    "1 quando o circuito está aberto, 0 caso contrário.",
-    ["name"],
+    'circuit_breaker_open',
+    '1 quando o circuito está aberto, 0 caso contrário.',
+    ['name'],
     registry=METRICS,
 )
 BREAKER_FALLBACKS = Gauge(
-    "circuit_breaker_fallbacks_total",
-    "Total de respostas de contingência servidas pelo circuito.",
-    ["name"],
+    'circuit_breaker_fallbacks_total',
+    'Total de respostas de contingência servidas pelo circuito.',
+    ['name'],
     registry=METRICS,
 )
 HTTP_IN_FLIGHT = Gauge(
-    "http_requests_in_flight",
-    "Requisições HTTP em andamento neste processo, incluindo a leitura desta métrica.",
+    'http_requests_in_flight',
+    'Requisições HTTP em andamento neste processo, incluindo a leitura desta métrica.',
     registry=METRICS,
 )
 _active_http_lock = threading.Lock()
@@ -94,16 +129,18 @@ def _current_active_http_requests() -> int:
 def build_circuit_breakers() -> dict[str, CircuitBreaker]:
     """Um disjuntor por integração cujo serviço sinaliza falha real do provedor."""
     return {
-        "weather": CircuitBreaker("weather", failure_threshold=3, recovery_timeout=30),
-        "guide": CircuitBreaker("guide", failure_threshold=2, recovery_timeout=60),
+        'weather': CircuitBreaker(
+            'weather', failure_threshold=3, recovery_timeout=30
+        ),
+        'guide': CircuitBreaker(
+            'guide', failure_threshold=2, recovery_timeout=60
+        ),
     }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
-    settings.migrate_legacy_trips_file()
-
     limits = httpx.Limits(
         max_keepalive_connections=5,
         max_connections=10,
@@ -112,48 +149,51 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         timeout=15.0,
         limits=limits,
     )
+    db_engine = create_engine(settings.database_url)
+    app.state.db_engine = db_engine
+    app.state.session_factory = create_session_factory(db_engine)
     try:
-        # O try começa logo após criar o client: se algo abaixo falhar,
-        # o pool de conexões ainda é fechado.
-        app.state.trip_storage = TripStorage(settings.trips_file)
+        # O try começa logo após criar o client e a engine: se algo abaixo
+        # falhar, o pool de conexões HTTP e o banco ainda são encerrados.
         app.state.started_at = monotonic()
         app.state.circuit_breakers = build_circuit_breakers()
         app.state.stream_observer = STREAM_METRICS
         yield
     finally:
         await app.state.http_client.aclose()
+        await db_engine.dispose()
 
 
 settings = get_settings()
 app = FastAPI(
-    title="Guia do Turista Inteligente API",
-    version="1.0.0",
+    title='Guia do Turista Inteligente API',
+    version='4.0.0',
+    description=API_DESCRIPTION,
+    openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
 )
 app.add_middleware(
-    SessionMiddleware,
-    secret_key=settings.secret_key,
-    session_cookie=settings.session_cookie_name,
-    same_site=settings.session_cookie_samesite,
-    https_only=settings.session_cookie_secure,
-    max_age=None,
+    GZipMiddleware,
+    minimum_size=GZIP_MINIMUM_SIZE_BYTES,
 )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID"],
-    expose_headers=["X-Process-Time", "X-Request-ID"],
+    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allow_headers=['Authorization', 'Content-Type', 'X-Request-ID'],
+    expose_headers=['X-Process-Time', 'X-Request-ID'],
 )
 app.include_router(auth.router)
+app.include_router(tokens.router)
+app.include_router(users.router)
 app.include_router(trips.router)
 app.include_router(streaming.router)
 
 
 def _request_id(scope: Scope) -> str:
     """Reaproveita o X-Request-ID do cliente só se for seguro; senão gera um novo."""
-    received = Headers(scope=scope).get("X-Request-ID", "").strip()
+    received = Headers(scope=scope).get('X-Request-ID', '').strip()
     if REQUEST_ID_PATTERN.fullmatch(received):
         return received
     return uuid4().hex
@@ -161,8 +201,8 @@ def _request_id(scope: Scope) -> str:
 
 def _route_template(scope: Scope) -> str:
     """Rota declarada (ex.: /api/v1/roteiros/{trip_id}); evita cardinalidade alta."""
-    route = scope.get("route")
-    return str(getattr(route, "path", "não_mapeada"))
+    route = scope.get('route')
+    return str(getattr(route, 'path', 'não_mapeada'))
 
 
 class RequestObservabilityMiddleware:
@@ -172,14 +212,14 @@ class RequestObservabilityMiddleware:
     async def __call__(
         self, scope: Scope, receive: Receive, send: Send
     ) -> None:
-        if scope["type"] != "http":
+        if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return
 
         started_at = perf_counter()
         _adjust_active_http_requests(1)
         request_id = _request_id(scope)
-        scope.setdefault("state", {})["request_id"] = request_id
+        scope.setdefault('state', {})['request_id'] = request_id
         status_code = 500
         metrics_recorded = False
 
@@ -188,33 +228,31 @@ class RequestObservabilityMiddleware:
             if metrics_recorded:
                 return
             elapsed = perf_counter() - started_at
-            if scope.get("path") != "/metrics":
+            if scope.get('path') != '/metrics':
                 path = _route_template(scope)
                 HTTP_REQUESTS.labels(
-                    str(scope.get("method", "")), path, str(status_code)
+                    str(scope.get('method', '')), path, str(status_code)
                 ).inc()
-                HTTP_LATENCY.labels(str(scope.get("method", "")), path).observe(
-                    elapsed
-                )
+                HTTP_LATENCY.labels(
+                    str(scope.get('method', '')), path
+                ).observe(elapsed)
             metrics_recorded = True
 
         async def send_with_observability(message: Message) -> None:
             nonlocal status_code
-            if message["type"] == "http.response.start":
-                status_code = message["status"]
+            if message['type'] == 'http.response.start':
+                status_code = message['status']
                 elapsed = perf_counter() - started_at
                 headers = [
                     (name, value)
-                    for name, value in message.get("headers", [])
-                    if name.lower() not in {b"x-process-time", b"x-request-id"}
+                    for name, value in message.get('headers', [])
+                    if name.lower() not in {b'x-process-time', b'x-request-id'}
                 ]
-                headers.extend(
-                    (
-                        (b"x-process-time", f"{elapsed * 1000:.3f}ms".encode()),
-                        (b"x-request-id", request_id.encode("ascii")),
-                    )
-                )
-                message = {**message, "headers": headers}
+                headers.extend((
+                    (b'x-process-time', f'{elapsed * 1000:.3f}ms'.encode()),
+                    (b'x-request-id', request_id.encode('ascii')),
+                ))
+                message = {**message, 'headers': headers}
                 record_metrics()
             await send(message)
 
@@ -228,51 +266,92 @@ class RequestObservabilityMiddleware:
 app.add_middleware(RequestObservabilityMiddleware)
 
 
-@app.get("/healthz", tags=["operação"])
+@app.get('/healthz', tags=['operação'], summary='Verifica se a API está viva')
 async def healthz() -> dict[str, str]:
-    return {"status": "ok"}
+    """Responde enquanto o processo estiver no ar, sem consultar o banco."""
+    return {'status': 'ok'}
 
 
-@app.get("/readyz", tags=["operação"])
-async def readyz(request: Request) -> JSONResponse:
-    """Prontidão local: recursos inicializados, sem alegar saúde dos provedores."""
-    client = getattr(request.app.state, "http_client", None)
-    storage = getattr(request.app.state, "trip_storage", None)
-    breakers = getattr(request.app.state, "circuit_breakers", None)
-    if client is None or client.is_closed or storage is None or not isinstance(breakers, dict):
-        return JSONResponse({"status": "unavailable"}, status_code=503)
-    return JSONResponse({"status": "ready"})
+@app.get(
+    '/readyz',
+    tags=['operação'],
+    summary='Verifica se a API está pronta',
+    responses={
+        HTTPStatus.SERVICE_UNAVAILABLE: {
+            'description': 'Banco ou recursos internos indisponíveis'
+        }
+    },
+)
+async def readyz(
+    request: Request,
+    session_factory: SessionFactoryDep = None,
+) -> JSONResponse:
+    """Prontidão local: recursos inicializados e conexão com o PostgreSQL."""
+    client = getattr(request.app.state, 'http_client', None)
+    breakers = getattr(request.app.state, 'circuit_breakers', None)
+    if (
+        client is None
+        or client.is_closed
+        or not isinstance(breakers, dict)
+        or session_factory is None
+    ):
+        return JSONResponse(
+            {'status': 'unavailable'},
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        )
+    try:
+        async with session_factory() as session:
+            await session.execute(text('SELECT 1'))
+    except SQLAlchemyError, OSError:
+        return JSONResponse(
+            {'status': 'unavailable'},
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        )
+    return JSONResponse({'status': 'ready'})
 
 
-@app.get("/api/v1/operacao/telemetria", tags=["operação"])
+@app.get(
+    '/api/v1/operacao/telemetria',
+    tags=['operação'],
+    summary='Mostra métricas de operação',
+    responses={
+        HTTPStatus.UNAUTHORIZED: {'description': 'Token ausente ou inválido'}
+    },
+)
 async def operational_telemetry(
     request: Request,
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUser,
+    trips: TripServiceDep,
 ) -> dict[str, Any]:
     """Métricas operacionais: uptime deste processo e roteiros persistidos globalmente.
 
-    Roteiros voláteis de visitantes não entram no contador.
+    Roteiros de visitantes não entram no contador.
     """
-    return await run_in_threadpool(
-        operational_snapshot,
-        request.app.state.trip_storage,
+    return operational_snapshot(
+        await trips.count_persisted(),
         request.app.state.started_at,
         active_http_requests=_current_active_http_requests(),
     )
 
 
-@app.get("/circuits", tags=["operação"])
+@app.get(
+    '/circuits', tags=['operação'], summary='Mostra o estado dos disjuntores'
+)
 async def circuits(request: Request) -> dict[str, list[dict[str, Any]]]:
     """Estado atual de cada disjuntor de circuito (diagnóstico)."""
     breakers: dict[str, CircuitBreaker] = request.app.state.circuit_breakers
-    return {"circuit_breakers": [b.status() for b in breakers.values()]}
+    return {'circuit_breakers': [b.status() for b in breakers.values()]}
 
 
-@app.get("/metrics", tags=["operação"], include_in_schema=False)
+@app.get('/metrics', tags=['operação'], include_in_schema=False)
 async def metrics(request: Request) -> Response:
     """Métricas no formato Prometheus/OpenMetrics."""
     breakers: dict[str, CircuitBreaker] = request.app.state.circuit_breakers
     for name, breaker in breakers.items():
-        BREAKER_OPEN.labels(name).set(1 if breaker.state == CircuitState.OPEN else 0)
+        BREAKER_OPEN.labels(name).set(
+            1 if breaker.state == CircuitState.OPEN else 0
+        )
         BREAKER_FALLBACKS.labels(name).set(breaker.total_fallbacks)
-    return Response(generate_latest(METRICS), headers={"Content-Type": CONTENT_TYPE_LATEST})
+    return Response(
+        generate_latest(METRICS), headers={'Content-Type': CONTENT_TYPE_LATEST}
+    )

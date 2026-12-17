@@ -1,8 +1,12 @@
 import { API_BASE_URL } from '../config';
 import type {
   AvailableValue,
+  CadastroLocalPayload,
+  LoginLocalPayload,
   PlanningResponseMetadata,
   RoteiroFormData,
+  TipoUsuario,
+  TokenMetaResponse,
   Usuario,
   Viagem,
   TelemetriaViagem,
@@ -17,6 +21,7 @@ export interface SessionResponse {
   session_started_at?: string | null;
   session_duration_ms?: number | null;
   visitor_remaining_ms?: number | null;
+  token_expires_in?: number | null;
   telemetria_operacional?: unknown;
   operationalTelemetry?: OperationalTelemetry;
 }
@@ -43,6 +48,11 @@ export class ApiError extends Error {
 }
 
 const FORM_FIELDS = new Set([
+  'nome',
+  'email',
+  'senha',
+  'username',
+  'password',
   'origem_cidade',
   'origem_uf',
   'destino_cidade',
@@ -123,7 +133,9 @@ export async function obterTelemetriaOperacional(
     credentials: 'include',
     headers: { Accept: 'application/json' },
   });
-  if (!response.ok) throw new Error(`Telemetria operacional: HTTP ${response.status}`);
+  if (!response.ok) {
+    throw new ApiError(`Telemetria operacional: HTTP ${response.status}`, response.status);
+  }
   return parseOperationalTelemetry(await response.json());
 }
 
@@ -309,10 +321,53 @@ function parsePlanTripResponse(value: unknown): Omit<PlanTripResponse, 'metadata
   };
 }
 
+function isTipoUsuario(value: unknown): value is TipoUsuario {
+  return value === 'local' || value === 'google' || value === 'visitante';
+}
+
+function parseUserResponse(value: unknown): Usuario {
+  const user = recordValue(value);
+  const id = typeof user?.id === 'string' ? user.id.trim() : '';
+  const nome = typeof user?.nome === 'string' ? user.nome.trim() : '';
+  const tipo = user?.tipo;
+  if (!id || !nome || !isTipoUsuario(tipo)) {
+    throw new ApiContractError('A API retornou dados de usuário inválidos.');
+  }
+  return {
+    id,
+    nome,
+    email: typeof user?.email === 'string' ? user.email : '',
+    foto: typeof user?.foto === 'string' ? user.foto : '',
+    tipo,
+  };
+}
+
+function parseTokenResponse(value: unknown): TokenMetaResponse {
+  const payload = recordValue(value);
+  const accessToken = payload?.access_token;
+  const tokenType = payload?.token_type;
+  const expiresIn = payload?.expires_in;
+  if (
+    typeof accessToken !== 'string' ||
+    !accessToken.trim() ||
+    typeof tokenType !== 'string' ||
+    !tokenType.trim() ||
+    typeof expiresIn !== 'number' ||
+    !Number.isFinite(expiresIn) ||
+    expiresIn <= 0
+  ) {
+    throw new ApiContractError('A API retornou uma resposta de autenticação inválida.');
+  }
+  // Descarta access_token por segurança (SE-14): a SPA utiliza apenas o cookie HttpOnly.
+  return { expiresInSeconds: expiresIn };
+}
+
 function requestHeaders(init?: RequestInit): Headers {
   const headers = new Headers(init?.headers);
   headers.set('Accept', 'application/json');
-  if (init?.body) headers.set('Content-Type', 'application/json');
+  if (init?.body && !(init.body instanceof URLSearchParams) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
   return headers;
 }
 
@@ -388,6 +443,36 @@ export async function carregarSessao(signal?: AbortSignal): Promise<SessionRespo
   }
 }
 
+export function cadastrarUsuario(payload: CadastroLocalPayload): Promise<Usuario> {
+  return request<unknown>('/usuarios/', {
+    method: 'POST',
+    body: JSON.stringify({
+      nome: payload.nome.trim(),
+      email: payload.email.trim(),
+      senha: payload.senha,
+    }),
+  }).then(parseUserResponse);
+}
+
+export function entrarComSenha(payload: LoginLocalPayload): Promise<TokenMetaResponse> {
+  const formBody = new URLSearchParams({
+    username: payload.email.trim(),
+    password: payload.senha,
+  });
+  return request<unknown>('/auth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: formBody,
+  }).then(parseTokenResponse);
+}
+
+export function renovarSessao(signal?: AbortSignal): Promise<TokenMetaResponse> {
+  return request<unknown>('/auth/refresh_token', {
+    method: 'POST',
+    signal,
+  }).then(parseTokenResponse);
+}
+
 export function autenticarComGoogle(credential: string): Promise<{ usuario: Usuario }> {
   return request('/auth/google', {
     method: 'POST',
@@ -409,6 +494,16 @@ export function encerrarSessao(): Promise<void> {
 
 export function listarViagens(signal?: AbortSignal): Promise<TripsResponse> {
   return request<unknown>('/roteiros/minhas-viagens', { signal }).then(parseTripsResponse);
+}
+
+/** Viagem completa, com traçado e relevo, que a lista não traz. */
+export async function obterViagem(tripId: string, signal?: AbortSignal): Promise<Viagem> {
+  const payload = recordValue(
+    await request<unknown>(`/roteiros/${encodeURIComponent(tripId)}`, { signal }),
+  );
+  const viagem = parseTrip(payload?.viagem);
+  if (viagem?.id !== tripId) throw new ApiContractError();
+  return viagem;
 }
 
 export async function criarViagem(

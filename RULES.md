@@ -195,7 +195,8 @@ class UserService:
 | SE-11 | Configuração entra por `Settings`. `os.getenv` fora de `app/core/config.py` é proibido. |
 | SE-12 | Variável nova entra também em `.env.example`, sem valor real e sem aspas. |
 | SE-13 | Segredo versionado por engano é trocado. Apagar o commit não resolve. |
-| SE-14 | CORS lista origens explícitas. `*` é proibido. |
+| SE-14 | O cookie do token usa `HttpOnly`, `SameSite=Lax` e, fora do desenvolvimento, `Secure`. O frontend nunca lê nem guarda o token. |
+| SE-15 | CORS lista origens explícitas. `*` é proibido. |
 
 ## 7. Integrações externas (IN)
 
@@ -223,7 +224,7 @@ class UserService:
 | QL-09 | Capture a exceção específica e preserve a causa com `raise ... from exc`. `except Exception` só em fronteira de stream ou limpeza, com log. |
 | QL-10 | Exceção de domínio tem classe própria. Não use `ValueError` genérico como fluxo entre camadas. |
 | QL-11 | Estado mutável em módulo é proibido, exceto registro de métricas e a trava de requisições ativas. |
-| QL-12 | Comentário explica motivo ou restrição. Sem código comentado; `TODO` só com número de issue. |
+| QL-12 | Módulo, classe e função pública novos têm docstring curta em português. Comentário explica motivo ou restrição, não repete o código. Sem código comentado; `TODO` só com número de issue. |
 | QL-13 | Dependência nova exige necessidade que a biblioteca padrão e as atuais não atendam. `uv.lock` entra no mesmo commit. |
 | QL-14 | Antes de criar função, procure uma equivalente. Duplicação de regra é proibida; semelhança acidental não justifica abstração. |
 

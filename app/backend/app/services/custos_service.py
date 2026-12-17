@@ -31,19 +31,17 @@ from app.schemas.roteiros import (
     TipoPropulsao,
 )
 
-CENTAVOS = Decimal("0.01")
-PRECISAO_CONSUMO = Decimal("0.000001")
+CENTAVOS = Decimal('0.01')
+PRECISAO_CONSUMO = Decimal('0.000001')
 CEM = Decimal(100)
 LIMITE_PASSAGEIROS_MIN = 1
 LIMITE_PASSAGEIROS_MAX = 8
 
 MENSAGEM_RELEVO_INDISPONIVEL = (
-    "Ajuste por relevo indisponível: nenhum modelo quantitativo validado foi "
-    "fornecido. O consumo base não foi penalizado com percentual fictício."
+    'Ajuste por relevo indisponível: nenhum modelo quantitativo validado foi '
+    'fornecido. O consumo base não foi penalizado com percentual fictício.'
 )
-MENSAGEM_PEDAGIO_INDISPONIVEL = (
-    "Total de pedágios indisponível: ausência de dados não equivale a custo zero."
-)
+MENSAGEM_PEDAGIO_INDISPONIVEL = 'Total de pedágios indisponível: ausência de dados não equivale a custo zero.'
 
 
 class CustosServiceError(Exception):
@@ -64,23 +62,27 @@ class RateioInvalidoError(CustosServiceError):
 
 def _converter_decimal(valor: object, campo: str) -> Decimal:
     if valor is None or isinstance(valor, bool):
-        raise ParametrosCustoInvalidosError(f"{campo} ausente ou inválido: {valor!r}.")
+        raise ParametrosCustoInvalidosError(
+            f'{campo} ausente ou inválido: {valor!r}.'
+        )
     try:
         numero = Decimal(str(valor))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ParametrosCustoInvalidosError(
-            f"{campo} não é um número decimal válido: {valor!r}."
+            f'{campo} não é um número decimal válido: {valor!r}.'
         ) from exc
     if not numero.is_finite():
-        raise ParametrosCustoInvalidosError(f"{campo} deve ser um número finito: {valor!r}.")
+        raise ParametrosCustoInvalidosError(
+            f'{campo} deve ser um número finito: {valor!r}.'
+        )
     return numero
 
 
 def _validar_distancia(distancia_km: object) -> Decimal:
-    distancia = _converter_decimal(distancia_km, "Distância")
+    distancia = _converter_decimal(distancia_km, 'Distância')
     if distancia < 0:
         raise ParametrosCustoInvalidosError(
-            f"Distância não pode ser negativa: {distancia_km!r} km."
+            f'Distância não pode ser negativa: {distancia_km!r} km.'
         )
     return distancia
 
@@ -89,7 +91,7 @@ def _validar_positivo(valor: object, campo: str) -> Decimal:
     numero = _converter_decimal(valor, campo)
     if numero <= 0:
         raise ParametrosCustoInvalidosError(
-            f"{campo} deve ser estritamente positivo: {valor!r}."
+            f'{campo} deve ser estritamente positivo: {valor!r}.'
         )
     return numero
 
@@ -123,17 +125,17 @@ def _resolver_ajuste_relevo(
 
     variacao = _converter_decimal(
         ajuste_relevo.variacao_consumo_percent,
-        "Variação de consumo por relevo",
+        'Variação de consumo por relevo',
     )
     if variacao <= Decimal(-100):
         raise ParametrosCustoInvalidosError(
-            "A variação de consumo por relevo deve ser maior que -100%."
+            'A variação de consumo por relevo deve ser maior que -100%.'
         )
 
     fator = Decimal(1) + (variacao / CEM)
     if fator <= 0:
         raise ParametrosCustoInvalidosError(
-            "O fator de consumo resultante do relevo deve ser positivo."
+            'O fator de consumo resultante do relevo deve ser positivo.'
         )
 
     return (
@@ -165,8 +167,8 @@ def calcular_custo_combustivel(
     O custo é arredondado para centavos com ROUND_HALF_UP.
     """
     distancia = _validar_distancia(distancia_km)
-    consumo = _validar_positivo(consumo_km_por_litro, "Consumo em km/L")
-    preco = _validar_positivo(preco_por_litro, "Preço do combustível em R$/L")
+    consumo = _validar_positivo(consumo_km_por_litro, 'Consumo em km/L')
+    preco = _validar_positivo(preco_por_litro, 'Preço do combustível em R$/L')
     ajuste_resultado, fator = _resolver_ajuste_relevo(ajuste_relevo)
 
     consumo_base = distancia / consumo
@@ -178,9 +180,9 @@ def calcular_custo_combustivel(
         distancia_km=distancia,
         consumo_base=_quantizar_consumo(consumo_base),
         consumo_estimado=_quantizar_consumo(consumo_estimado),
-        unidade_consumo="L",
+        unidade_consumo='L',
         preco_unitario=preco,
-        unidade_preco="BRL/L",
+        unidade_preco='BRL/L',
         fator_relevo=fator,
         ajuste_relevo=ajuste_resultado,
         custo=custo,
@@ -205,8 +207,10 @@ def calcular_custo_energia(
     informado, documentando a hipótese.
     """
     distancia = _validar_distancia(distancia_km)
-    eficiencia = _validar_positivo(eficiencia_km_por_kwh, "Eficiência em km/kWh")
-    preco = _validar_positivo(preco_por_kwh, "Preço da energia em R$/kWh")
+    eficiencia = _validar_positivo(
+        eficiencia_km_por_kwh, 'Eficiência em km/kWh'
+    )
+    preco = _validar_positivo(preco_por_kwh, 'Preço da energia em R$/kWh')
     ajuste_resultado, fator = _resolver_ajuste_relevo(ajuste_relevo)
 
     consumo_base = distancia / eficiencia
@@ -218,9 +222,9 @@ def calcular_custo_energia(
         distancia_km=distancia,
         consumo_base=_quantizar_consumo(consumo_base),
         consumo_estimado=_quantizar_consumo(consumo_estimado),
-        unidade_consumo="kWh",
+        unidade_consumo='kWh',
         preco_unitario=preco,
-        unidade_preco="BRL/kWh",
+        unidade_preco='BRL/kWh',
         fator_relevo=fator,
         ajuste_relevo=ajuste_resultado,
         custo=custo,
@@ -247,30 +251,30 @@ def calcular_pedagios(
 
     if rota_sem_pedagios_confirmada and lista:
         raise ParametrosCustoInvalidosError(
-            "Rota não pode ser declarada sem pedágios quando praças foram informadas."
+            'Rota não pode ser declarada sem pedágios quando praças foram informadas.'
         )
 
     if not lista:
         if rota_sem_pedagios_confirmada:
             return ResumoPedagios(
                 status=StatusPedagios.SEM_PEDAGIO_CONFIRMADO,
-                total=Decimal("0.00"),
-                total_conhecido=Decimal("0.00"),
+                total=Decimal('0.00'),
+                total_conhecido=Decimal('0.00'),
                 total_completo=True,
                 pracas_unicas=0,
                 pracas=[],
                 fontes=[],
                 limitacoes=[
                     (
-                        "A ausência de pedágios foi declarada pelo solicitante e não "
-                        "verificada em provedor externo."
+                        'A ausência de pedágios foi declarada pelo solicitante e não '
+                        'verificada em provedor externo.'
                     )
                 ],
             )
         return ResumoPedagios(
             status=StatusPedagios.INDISPONIVEL,
             total=None,
-            total_conhecido=Decimal("0.00"),
+            total_conhecido=Decimal('0.00'),
             total_completo=False,
             pracas_unicas=0,
             pracas=[],
@@ -282,15 +286,15 @@ def calcular_pedagios(
     for pedagio in lista:
         if not isinstance(pedagio, Pedagio):
             raise ParametrosCustoInvalidosError(
-                f"Pedágio deve ser um Pedagio válido, recebido: {type(pedagio)}."
+                f'Pedágio deve ser um Pedagio válido, recebido: {type(pedagio)}.'
             )
         chave = pedagio.id_praca.strip().casefold()
         existente = unicas.get(chave)
         if existente is not None:
             if existente != pedagio:
                 raise PedagioDuplicadoConflitanteError(
-                    f"A praça {pedagio.id_praca!r} aparece mais de uma vez com "
-                    "valores ou metadados divergentes."
+                    f'A praça {pedagio.id_praca!r} aparece mais de uma vez com '
+                    'valores ou metadados divergentes.'
                 )
             continue
         unicas[chave] = pedagio
@@ -325,7 +329,7 @@ def calcular_pedagios(
         total_completo = False
         _adicionar_unico(
             limitacoes,
-            "Há praças sem valor confirmado; o total de pedágios não pode ser determinado.",
+            'Há praças sem valor confirmado; o total de pedágios não pode ser determinado.',
         )
     elif estimados:
         status = StatusPedagios.ESTIMADO
@@ -333,7 +337,7 @@ def calcular_pedagios(
         total_completo = True
         _adicionar_unico(
             limitacoes,
-            "O total inclui pedágios estimados e não representa tarifas verificadas.",
+            'O total inclui pedágios estimados e não representa tarifas verificadas.',
         )
     else:
         status = StatusPedagios.VERIFICADO
@@ -355,12 +359,12 @@ def calcular_pedagios(
 def _validar_passageiros(passageiros: object) -> int:
     if isinstance(passageiros, bool) or not isinstance(passageiros, int):
         raise RateioInvalidoError(
-            f"Quantidade de passageiros deve ser inteira: {passageiros!r}."
+            f'Quantidade de passageiros deve ser inteira: {passageiros!r}.'
         )
     if not (LIMITE_PASSAGEIROS_MIN <= passageiros <= LIMITE_PASSAGEIROS_MAX):
         raise RateioInvalidoError(
-            f"Quantidade de passageiros deve estar entre {LIMITE_PASSAGEIROS_MIN} "
-            f"e {LIMITE_PASSAGEIROS_MAX}: {passageiros}."
+            f'Quantidade de passageiros deve estar entre {LIMITE_PASSAGEIROS_MIN} '
+            f'e {LIMITE_PASSAGEIROS_MAX}: {passageiros}.'
         )
     return passageiros
 
@@ -377,11 +381,15 @@ def ratear_custo(
     ``sum(cotas) == total_rateado`` sempre.
     """
     quantidade = _validar_passageiros(passageiros)
-    total = _converter_decimal(custo_total, "Custo total")
+    total = _converter_decimal(custo_total, 'Custo total')
     if total < 0:
-        raise RateioInvalidoError(f"Custo total não pode ser negativo: {custo_total!r}.")
+        raise RateioInvalidoError(
+            f'Custo total não pode ser negativo: {custo_total!r}.'
+        )
 
-    total_centavos = int((total * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    total_centavos = int(
+        (total * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
     base_centavos, residuo = divmod(total_centavos, quantidade)
 
     cotas: list[CotaPassageiro] = []
@@ -394,7 +402,9 @@ def ratear_custo(
             )
         )
 
-    total_rateado = _quantizar_dinheiro(sum((cota.valor for cota in cotas), Decimal(0)))
+    total_rateado = _quantizar_dinheiro(
+        sum((cota.valor for cota in cotas), Decimal(0))
+    )
     return RateioPassageiros(
         quantidade=quantidade,
         total_rateado=total_rateado,
@@ -419,8 +429,8 @@ def _resultado_invalido(
         mensagem=str(erro),
         passageiros=quantidade,
         limitacoes=[
-            "Nenhum parâmetro inválido foi substituído por valor plausível ou zero.",
-            "Nenhum total parcial ou completo foi produzido para esta entrada.",
+            'Nenhum parâmetro inválido foi substituído por valor plausível ou zero.',
+            'Nenhum total parcial ou completo foi produzido para esta entrada.',
         ],
     )
 
@@ -457,17 +467,17 @@ def calcular_custos_viagem(
             tipo_propulsao = TipoPropulsao(propulsao)
         except (TypeError, ValueError) as exc:
             raise ParametrosCustoInvalidosError(
-                f"Tipo de propulsão não suportado: {propulsao!r}."
+                f'Tipo de propulsão não suportado: {propulsao!r}.'
             ) from exc
 
         if tipo_propulsao == TipoPropulsao.COMBUSTAO:
             if consumo_km_por_litro is None:
                 raise ParametrosCustoInvalidosError(
-                    "Veículo a combustão requer consumo em km/L."
+                    'Veículo a combustão requer consumo em km/L.'
                 )
             if preco_combustivel_por_litro is None:
                 raise ParametrosCustoInvalidosError(
-                    "Veículo a combustão requer preço do combustível em R$/L."
+                    'Veículo a combustão requer preço do combustível em R$/L.'
                 )
             custo_propulsao = calcular_custo_combustivel(
                 distancia_km=distancia_km,
@@ -478,11 +488,11 @@ def calcular_custos_viagem(
         else:
             if eficiencia_km_por_kwh is None:
                 raise ParametrosCustoInvalidosError(
-                    "Veículo elétrico requer eficiência em km/kWh."
+                    'Veículo elétrico requer eficiência em km/kWh.'
                 )
             if preco_energia_por_kwh is None:
                 raise ParametrosCustoInvalidosError(
-                    "Veículo elétrico requer preço da energia em R$/kWh."
+                    'Veículo elétrico requer preço da energia em R$/kWh.'
                 )
             custo_propulsao = calcular_custo_energia(
                 distancia_km=distancia_km,
@@ -500,30 +510,32 @@ def calcular_custos_viagem(
             if resumo_pedagios.total is not None
             else resumo_pedagios.total_conhecido
         )
-        custo_total = _quantizar_dinheiro(custo_propulsao.custo + pedagios_no_total)
+        custo_total = _quantizar_dinheiro(
+            custo_propulsao.custo + pedagios_no_total
+        )
         total_completo = resumo_pedagios.total_completo
         rateio = ratear_custo(custo_total, quantidade)
 
         hipoteses = [
-            "O consumo informado é tratado como média representativa da rota.",
-            "Os preços unitários foram fornecidos pelo solicitante e não consultados em tempo real.",
+            'O consumo informado é tratado como média representativa da rota.',
+            'Os preços unitários foram fornecidos pelo solicitante e não consultados em tempo real.',
         ]
         fontes: list[str] = []
         limitacoes = [
             (
-                "O cálculo não considera trânsito, clima, estilo de condução, ocupação "
-                "ou perdas de carregamento."
+                'O cálculo não considera trânsito, clima, estilo de condução, ocupação '
+                'ou perdas de carregamento.'
             ),
             (
-                "Pedágios só são tratados como zero quando a rota é declarada sem praças; "
-                "ausência de dados não é convertida em zero."
+                'Pedágios só são tratados como zero quando a rota é declarada sem praças; '
+                'ausência de dados não é convertida em zero.'
             ),
         ]
 
         if custo_propulsao.ajuste_relevo.status == StatusAjusteRelevo.APLICADO:
             hipoteses.append(
-                "A variação de consumo por relevo foi aplicada como multiplicador "
-                "sobre o consumo base, conforme método e fonte informados."
+                'A variação de consumo por relevo foi aplicada como multiplicador '
+                'sobre o consumo base, conforme método e fonte informados.'
             )
             _adicionar_unico(fontes, custo_propulsao.ajuste_relevo.fonte)
             _adicionar_unico(
@@ -532,8 +544,8 @@ def calcular_custos_viagem(
             )
         else:
             hipoteses.append(
-                "Nenhum ajuste quantitativo por relevo foi aplicado; o consumo base "
-                "não foi penalizado."
+                'Nenhum ajuste quantitativo por relevo foi aplicado; o consumo base '
+                'não foi penalizado.'
             )
             _adicionar_unico(
                 limitacoes,
@@ -548,14 +560,16 @@ def calcular_custos_viagem(
         if not total_completo:
             _adicionar_unico(
                 limitacoes,
-                "Total parcial: existe componente obrigatório indisponível e o "
-                "valor apresentado não deve ser tratado como custo final.",
+                'Total parcial: existe componente obrigatório indisponível e o '
+                'valor apresentado não deve ser tratado como custo final.',
             )
 
         if resumo_pedagios.status == StatusPedagios.ESTIMADO:
-            mensagem = "Custo completo em termos de componentes, mas inclui pedágios estimados."
+            mensagem = 'Custo completo em termos de componentes, mas inclui pedágios estimados.'
         elif not total_completo:
-            mensagem = "Custo parcial: o total de pedágios não pôde ser determinado."
+            mensagem = (
+                'Custo parcial: o total de pedágios não pôde ser determinado.'
+            )
         else:
             mensagem = None
 
@@ -568,7 +582,7 @@ def calcular_custos_viagem(
             ),
             mensagem=mensagem,
             distancia_km=custo_propulsao.distancia_km,
-            unidade_distancia="km",
+            unidade_distancia='km',
             propulsao=tipo_propulsao,
             consumo_estimado=custo_propulsao.consumo_estimado,
             unidade_consumo=custo_propulsao.unidade_consumo,

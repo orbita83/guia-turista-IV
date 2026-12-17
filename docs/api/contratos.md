@@ -11,18 +11,23 @@ que retornam `204 No Content`.
 
 | Método e caminho | Contrato | Identidade |
 | --- | --- | --- |
-| `POST /api/v1/auth/restore-google` | saída `{ usuario }` | restaura identidade Google preservada enquanto o vínculo e a sessão visitante forem válidos |
-| `GET /api/v1/auth/session` | `{ usuario, google_client_id, ufs, session_started_at, session_duration_ms, visitor_remaining_ms, telemetria_operacional }` | cookie opcional; métricas presentes apenas em sessão ativa |
-| `GET /api/v1/operacao/telemetria` | `{ uptime_seconds, total_roteiros_persistidos, requisicoes_http_ativas }` | sessão obrigatória; 401 sem autenticação |
-| `POST /api/v1/auth/google` | entrada `{ credential }`; saída `{ usuario, session_started_at, session_duration_ms }` | valida credencial no Google e cria cookie |
-| `POST /api/v1/auth/visitor` | saída `{ usuario, session_started_at, session_duration_ms }` | cria sessão visitante com validade de 2 horas e preserva identidade Google autorizada |
-| `POST /api/v1/auth/logout` | `204` | encerra sessão e limpa dados temporários do visitante |
-| `GET /api/v1/roteiros/minhas-viagens` | `{ viagens: [...] }` | sessão obrigatória; lista somente os roteiros da identidade ativa |
-| `GET /api/v1/roteiros/minhas-viagens/json` | metadados legados e envelope `usuarios` contendo somente a identidade ativa | sessão obrigatória; exportação compatível e isolada |
-| `POST /api/v1/roteiros/planejar` | origem/destino e parâmetros opcionais de duração, perfis, veículo e passageiros; saída `{ viagem, aviso }` | sessão obrigatória |
-| `PATCH /api/v1/roteiros/{roteiro_id}/visitas` | entrada `{ atrativo_id, visitado }`; saída com os IDs visitados atualizados | sessão obrigatória; altera somente roteiro da identidade ativa |
-| `POST /api/v1/roteiros/stream-guia` | entrada `{ destino, dias_estadia?, estilo_viagem?, clima_info?, atrativos?, gastronomia? }`; resposta HTTP 200 `text/event-stream` | sessão obrigatória, inclusive visitante |
-| `DELETE /api/v1/roteiros/{roteiro_id}` | `204` | sessão obrigatória; exclusão limitada à identidade ativa |
+| `POST /api/v1/auth/restore-google` | saída `{ usuario, session_started_at, session_duration_ms }` | JWT visitante obrigatório; restaura conta Google vinculada enquanto a sessão visitante for válida, emite cookie JWT `guia_access_token` e remove o visitante temporário (401 sem vínculo ou vencido) |
+| `GET /api/v1/auth/session` | `{ usuario, google_client_id, ufs, session_started_at, session_duration_ms, visitor_remaining_ms, telemetria_operacional }` | JWT opcional (Bearer ou cookie `guia_access_token`); `usuario.tipo` em `"local" \| "google" \| "visitante"`; métricas presentes apenas em sessão ativa |
+| `GET /api/v1/operacao/telemetria` | `{ uptime_seconds, total_roteiros_persistidos, requisicoes_http_ativas }` | JWT obrigatório; 401 sem autenticação |
+| `POST /api/v1/auth/google` | entrada `{ credential }`; saída `{ usuario, session_started_at, session_duration_ms }` | valida audiência, emissor Google e `email_verified`, cria/atualiza conta no PostgreSQL e grava cookie JWT `guia_access_token` (401 inválida; 409 e-mail já em conta local) |
+| `POST /api/v1/auth/visitor` | saída `{ usuario, session_started_at, session_duration_ms }` | cria conta visitante no PostgreSQL com validade de 2 horas, grava cookie JWT `guia_access_token` e preserva vínculo com conta Google |
+| `POST /api/v1/auth/logout` | `204` | apaga cookie `guia_access_token` e remove conta visitante ativa e dados temporários |
+| `GET /api/v1/roteiros/minhas-viagens` | `{ viagens: [...] }` sem traçado nem relevo | JWT obrigatório; lista somente os roteiros da identidade ativa; `offset` (≥ 0) e `limit` (1 a 100, padrão 100) |
+| `GET /api/v1/roteiros/{roteiro_id}` | `{ viagem }` completa | JWT obrigatório; viagem inexistente ou de outra conta responde `404` |
+| `GET /api/v1/roteiros/minhas-viagens/json` | metadados legados e envelope `usuarios` contendo somente a identidade ativa | JWT obrigatório; exportação compatível e isolada |
+| `POST /api/v1/roteiros/planejar` | origem/destino e parâmetros opcionais de duração, perfis, veículo e passageiros; saída `{ viagem, aviso }` | JWT obrigatório |
+| `PATCH /api/v1/roteiros/{roteiro_id}/visitas` | entrada `{ atrativo_id, visitado }`; saída com os IDs visitados atualizados | JWT obrigatório; altera somente roteiro da identidade ativa |
+| `POST /api/v1/roteiros/stream-guia` | entrada `{ destino, dias_estadia?, estilo_viagem?, clima_info?, atrativos?, gastronomia? }`; resposta HTTP 200 `text/event-stream` | JWT obrigatório, inclusive visitante |
+| `DELETE /api/v1/roteiros/{roteiro_id}` | `204` | JWT obrigatório; exclusão limitada à identidade ativa |
+
+Na lista, cada viagem vem sem `rotas`, `percurso.geometria`, `percurso.alternativas`,
+`percurso.altimetria` e `percurso.perfilElevacao`, da mais recente para a mais antiga.
+Parâmetro fora do contrato responde `422`. A exportação `/minhas-viagens/json` segue completa.
 
 ### Indicadores operacionais
 
@@ -82,6 +87,12 @@ Política aplicada:
   consumidor legado do frontend, que não exige UF para o visitante. Não há inferência
   a partir da cidade.
 - **Cidade vazia/só espaços ou acima de 80 caracteres:** `422`.
+- **Cidade inexistente na UF informada:** quando a UF é informada e a
+  geocodificação confirma que a cidade não pertence àquela UF (ex.: `"Gramado - BA"`
+  ou cidade inexistente), `POST /api/v1/roteiros/planejar` responde `422` com
+  `{"detail": "A cidade \"<cidade>\" não foi encontrada na UF <UF>."}` e não
+  persiste viagem. Se o serviço de geocodificação estiver fora do ar, o
+  planejamento mantém o fallback degradado.
 - **Compatibilidade legada:** a leitura de viagens históricas mantém os campos
   originais, inclusive desconhecidos, sem inventar valores nem descartar dados.
 
@@ -230,10 +241,12 @@ A identidade é obtida exclusivamente do cookie de sessão assinado pelo backend
 cliente não pode escolher uma identidade enviando `X-User-Id`; esse header não é
 aceito como autenticação. Cookies são enviados com credenciais e devem ser protegidos
 por HTTPS em produção. O login Google valida o campo `aud` contra `GOOGLE_CLIENT_ID`.
-Visitantes mantêm roteiros somente em memória e perdem seus dados ao encerrar ou
-expirar a sessão. Usuários Google mantêm histórico em
-`app/backend/static/data/viagens.json`. No primeiro startup, se o arquivo não existir,
-o backend valida e copia o arquivo legado da raiz sem removê-lo.
+Todas as viagens ficam no PostgreSQL (`trips` e `visited_attractions`), filtradas
+pelo `id` do token. Visitantes têm as viagens apagadas junto com a conta, ao sair
+ou quando a sessão de 2 h expira. Em `/minhas-viagens/json`, a chave de `usuarios` e
+o `perfil.id` são o `id` do usuário, inclusive para visitante. `DELETE` de viagem
+inexistente, alheia ou com ID que não é UUID responde 204 sem efeito; GPX e
+`PATCH /visitas` respondem 404 nesses casos.
 
 Ao trocar de uma sessão Google para visitante, o Backend guarda o perfil Google
 validado e sua expiração no cookie de sessão assinado; o conteúdo de perfil salvo pelo
@@ -329,10 +342,78 @@ mensagem geral segura; essa leitura não altera o contrato do servidor.
 | Método e caminho | Resposta | Estado |
 | --- | --- | --- |
 | `GET /healthz` | `{ status: "ok" }` | executável |
-| `GET /readyz` | `{ status: "ready" }` ou `503 { status: "unavailable" }` | verifica recursos locais do lifespan; não afirma saúde de provedores externos |
+| `GET /readyz` | `{ status: "ready" }` ou `503 { status: "unavailable" }` | verifica recursos locais do lifespan e conectividade com o PostgreSQL (`SELECT 1`); não afirma saúde de provedores externos |
 | `GET /metrics` | métricas HTTP, circuit breakers e ciclo SSE | executável; registro local ao processo |
 | `GET /circuits` | `{ circuit_breakers: [...] }` | diagnóstico dos circuitos |
 | `GET /docs`, `GET /redoc` | OpenAPI interativo | executável |
+
+### Documentação interativa
+
+O `/docs` (Swagger) e o `/redoc` mostram todas as rotas, com resumo em português,
+erros possíveis e exemplos nos corpos de entrada. Para usar uma rota com cadeado
+pelo `/docs`:
+
+1. Crie a conta em `POST /api/v1/usuarios/` (o exemplo já vem preenchido).
+2. Clique em **Authorize** e informe o e-mail no campo `username` e a senha. O
+   Swagger chama `POST /api/v1/auth/token` e passa a enviar o Bearer.
+3. Chame `POST /api/v1/roteiros/planejar`, `GET /api/v1/roteiros/minhas-viagens`
+   e `DELETE /api/v1/roteiros/{trip_id}`.
+
+O OpenAPI não representa eventos SSE. A descrição de `POST /api/v1/roteiros/stream-guia`
+lista os eventos, e o Swagger mostra a resposta inteira só no fim; para acompanhar
+os eventos chegando, use `curl -N`. O teste `tests/api/test_openapi.py` garante que
+toda rota tem resumo e tag, que rota protegida declara 401 e que os exemplos de
+entrada são aceitos.
+
+### Conta com e-mail e senha e JWT
+
+Autenticação unificada por PostgreSQL e JWT (issues #27 e #29). Todas as rotas autenticadas — `/usuarios/*`, `/roteiros/*`, `/operacao/telemetria` e `/auth/session` — aceitam JWT por header `Authorization: Bearer` ou pelo cookie `guia_access_token`.
+
+| Rota | Sucesso | Erros |
+| --- | --- | --- |
+| `POST /api/v1/usuarios/` | 201 | 409, 422 |
+| `GET /api/v1/usuarios/me` | 200 | 401 |
+| `GET /api/v1/usuarios/{id}` | 200 | 401, 403, 422 |
+| `PUT /api/v1/usuarios/{id}` | 200 | 401, 403, 409, 422 |
+| `DELETE /api/v1/usuarios/{id}` | 204 | 401, 403, 422 |
+| `POST /api/v1/auth/token` | 200 | 401, 422 |
+| `POST /api/v1/auth/refresh_token` | 200 | 401 |
+| `POST /api/v1/auth/google` | 200 | 401, 409, 422 |
+| `POST /api/v1/auth/visitor` | 200 | — |
+| `POST /api/v1/auth/restore-google` | 200 | 401 |
+| `POST /api/v1/auth/logout` | 204 | — |
+
+- **Cadastro e `PUT`:** corpo `{ nome, email, senha }`, sem campo extra. `nome` tem
+  de 1 a 120 caracteres, `email` até 254 e `senha` de 8 a 128. O e-mail é gravado em
+  minúsculas. O `PUT` substitui os três campos e responde `403` para contas que não
+  sejam do tipo `local` (`google` ou `visitante`).
+- **Resposta da conta:** `{ id, nome, email, tipo }`. Nunca traz senha nem hash.
+- **Login com senha:** formulário `application/x-www-form-urlencoded` com `username`
+  (o e-mail) e `password`, o mesmo formato do botão Authorize do `/docs`. E-mail
+  inexistente e senha errada recebem a mesma resposta 401.
+- **Login Google e visitante:** `/auth/google` exige `aud`, `iss`
+  (`accounts.google.com` ou `https://accounts.google.com`), `email_verified` e `sub`,
+  retornando `409` se o e-mail já existir em conta `local`. `/auth/visitor` cria
+  conta temporária de 2 horas (`expires_at`), limpa visitantes vencidos e guarda o
+  vínculo `restores_user_id` quando vem de uma conta Google (permitindo retorno via
+  `/auth/restore-google` dentro da janela ativa). Ambos emitem o cookie
+  `guia_access_token`.
+- **Logout:** `/auth/logout` limpa o cookie `guia_access_token` e remove do banco a
+  conta `visitante` ativa, preservando contas `local` e `google` (sem lista de
+  revogação em servidor para tokens `local`/`google` já emitidos).
+- **Token:** `{ access_token, token_type: "bearer", expires_in }`, também gravado no
+  cookie `guia_access_token` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1`; `Secure`
+  conforme `SESSION_COOKIE_SECURE`). Validade de `ACCESS_TOKEN_EXPIRE_MINUTES`
+  (30), limitada por `expires_at` no caso de visitante. Claims: `sub` (id),
+  `auth_time` e `exp`.
+- **Renovação:** exige token ainda válido e conta dentro da validade, respondendo
+  401 depois de 8 horas desde `auth_time`, que a renovação preserva.
+- **Leitura do token:** `Authorization: Bearer` ou cookie; com os dois, vale o
+  Bearer. Todo 401 traz `WWW-Authenticate: Bearer`.
+- **Autorização:** `/usuarios/{id}` de outra conta responde 403, antes de consultar
+  o alvo. Remover a conta apaga as viagens dela por cascata.
+- **Configuração:** `SECRET_KEY` (obrigatória, 32 caracteres ou mais), `ALGORITHM`
+  (`HS256`) e `ACCESS_TOKEN_EXPIRE_MINUTES`. Sem a chave, a API não inicia.
 
 ## Rotas antigas aposentadas
 

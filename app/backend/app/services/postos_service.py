@@ -40,7 +40,7 @@ from app.services.altimetria_service import (
     validar_geometria,
 )
 
-logger = logging.getLogger("app.services.postos")
+logger = logging.getLogger('app.services.postos')
 
 # Constantes de domínio e limites operacionais
 RESERVA_CRITICA_PADRAO_PCT = 18.0
@@ -52,7 +52,7 @@ MAX_PARADAS_SEGURANCA = 50
 LIMITE_LAT_BRASIL = (-33.75, 5.27)
 LIMITE_LON_BRASIL = (-73.99, -34.79)
 
-FORMATOS_GEOMETRIA = ("auto", "latlon", "lonlat")
+FORMATOS_GEOMETRIA = ('auto', 'latlon', 'lonlat')
 
 
 # ---------------------------------------------------------------------------
@@ -115,19 +115,19 @@ def calcular_autonomia_combustao(
 
     if cap is None or cap <= 0.0:
         raise ParametrosVeiculoInvalidosError(
-            f"Capacidade do tanque inválida: {capacidade_tanque_litros}. Deve ser > 0 litros."
+            f'Capacidade do tanque inválida: {capacidade_tanque_litros}. Deve ser > 0 litros.'
         )
     if cons is None or cons <= 0.0:
         raise ParametrosVeiculoInvalidosError(
-            f"Consumo de combustível inválido: {consumo_km_por_litro}. Deve ser > 0 km/L."
+            f'Consumo de combustível inválido: {consumo_km_por_litro}. Deve ser > 0 km/L.'
         )
     if nivel is None or not (0.0 <= nivel <= 100.0):
         raise ParametrosVeiculoInvalidosError(
-            f"Nível inicial inválido: {nivel_inicial_percent}. Deve estar entre 0.0% e 100.0%."
+            f'Nível inicial inválido: {nivel_inicial_percent}. Deve estar entre 0.0% e 100.0%.'
         )
     if penal is None or penal <= -100.0:
         raise ParametrosVeiculoInvalidosError(
-            f"Penalização de relevo inválida: {penalizacao_relevo_percent}. Deve ser > -100.0%."
+            f'Penalização de relevo inválida: {penalizacao_relevo_percent}. Deve ser > -100.0%.'
         )
 
     autonomia_maxima = cap * cons
@@ -171,19 +171,19 @@ def calcular_autonomia_eletrico(
 
     if cap is None or cap <= 0.0:
         raise ParametrosVeiculoInvalidosError(
-            f"Capacidade da bateria inválida: {capacidade_bateria_kwh}. Deve ser > 0 kWh."
+            f'Capacidade da bateria inválida: {capacidade_bateria_kwh}. Deve ser > 0 kWh.'
         )
     if efic is None or efic <= 0.0:
         raise ParametrosVeiculoInvalidosError(
-            f"Eficiência energética inválida: {eficiencia_km_por_kwh}. Deve ser > 0 km/kWh."
+            f'Eficiência energética inválida: {eficiencia_km_por_kwh}. Deve ser > 0 km/kWh.'
         )
     if nivel is None or not (0.0 <= nivel <= 100.0):
         raise ParametrosVeiculoInvalidosError(
-            f"Nível inicial de carga inválido: {nivel_inicial_percent}. Deve estar entre 0.0% e 100.0%."
+            f'Nível inicial de carga inválido: {nivel_inicial_percent}. Deve estar entre 0.0% e 100.0%.'
         )
     if penal is None or penal <= -100.0:
         raise ParametrosVeiculoInvalidosError(
-            f"Penalização de relevo inválida: {penalizacao_relevo_percent}. Deve ser > -100.0%."
+            f'Penalização de relevo inválida: {penalizacao_relevo_percent}. Deve ser > -100.0%.'
         )
 
     autonomia_maxima = cap * efic
@@ -198,7 +198,10 @@ def calcular_autonomia_eletrico(
 
 
 def normalizar_parametros_veiculo(
-    veiculo: VeiculoCombustao | VeiculoEletrico | ParametrosVeiculo | dict[str, Any],
+    veiculo: VeiculoCombustao
+    | VeiculoEletrico
+    | ParametrosVeiculo
+    | dict[str, Any],
     penalizacao_relevo_percent: float = 0.0,
 ) -> tuple[TipoPropulsao, float, float, float, float, float]:
     """Normaliza parâmetros de qualquer formato suportado para representação padrão.
@@ -233,27 +236,32 @@ def normalizar_parametros_veiculo(
         )
 
     if isinstance(veiculo, dict):
-        prop_bruta = str(veiculo.get("propulsao", "combustao")).strip().lower()
-        if prop_bruta in ("eletrico", "electric", "ev"):
+        prop_bruta = str(veiculo.get('propulsao', 'combustao')).strip().lower()
+        if prop_bruta in ('eletrico', 'electric', 'ev'):
             propulsao = TipoPropulsao.ELETRICO
             cap_val = (
-                veiculo.get("capacidade_bateria_kwh")
-                if "capacidade_bateria_kwh" in veiculo
-                else veiculo.get("bateria")
+                veiculo.get('capacidade_bateria_kwh')
+                if 'capacidade_bateria_kwh' in veiculo
+                else veiculo.get('bateria')
             )
             efic_val = (
-                veiculo.get("eficiencia_km_por_kwh")
-                if "eficiencia_km_por_kwh" in veiculo
-                else veiculo.get("eficiencia_km_kwh", veiculo.get("eficiencia"))
+                veiculo.get('eficiencia_km_por_kwh')
+                if 'eficiencia_km_por_kwh' in veiculo
+                else veiculo.get(
+                    'eficiencia_km_kwh', veiculo.get('eficiencia')
+                )
             )
             nivel_val = veiculo.get(
-                "nivel_inicial_percent",
-                veiculo.get("nivel_inicial", veiculo.get("nivelBateriaOuTanquePct", 100.0)),
+                'nivel_inicial_percent',
+                veiculo.get(
+                    'nivel_inicial',
+                    veiculo.get('nivelBateriaOuTanquePct', 100.0),
+                ),
             )
 
             if cap_val is None or efic_val is None:
                 raise ParametrosVeiculoInvalidosError(
-                    "Veículo elétrico requer capacidade da bateria e eficiência informadas."
+                    'Veículo elétrico requer capacidade da bateria e eficiência informadas.'
                 )
 
             try:
@@ -261,33 +269,44 @@ def normalizar_parametros_veiculo(
                 efic = float(efic_val)
                 nivel = float(100.0 if nivel_val is None else nivel_val)
             except (ValueError, TypeError) as exc:
-                raise ParametrosVeiculoInvalidosError(f"Valor numérico inválido em veículo elétrico: {exc}") from exc
+                raise ParametrosVeiculoInvalidosError(
+                    f'Valor numérico inválido em veículo elétrico: {exc}'
+                ) from exc
 
             max_km, ef_km = calcular_autonomia_eletrico(
                 cap, efic, nivel, penalizacao_relevo_percent
             )
             return (propulsao, cap, efic, nivel, max_km, ef_km)
 
-        elif prop_bruta in ("combustao", "combustivel", "gasolina", "diesel", "etanol"):
+        elif prop_bruta in (
+            'combustao',
+            'combustivel',
+            'gasolina',
+            'diesel',
+            'etanol',
+        ):
             propulsao = TipoPropulsao.COMBUSTAO
             cap_val = (
-                veiculo.get("capacidade_tanque_litros")
-                if "capacidade_tanque_litros" in veiculo
-                else veiculo.get("capacidade_tanque_l", veiculo.get("tanque"))
+                veiculo.get('capacidade_tanque_litros')
+                if 'capacidade_tanque_litros' in veiculo
+                else veiculo.get('capacidade_tanque_l', veiculo.get('tanque'))
             )
             cons_val = (
-                veiculo.get("consumo_km_por_litro")
-                if "consumo_km_por_litro" in veiculo
-                else veiculo.get("consumo_km_l", veiculo.get("consumo"))
+                veiculo.get('consumo_km_por_litro')
+                if 'consumo_km_por_litro' in veiculo
+                else veiculo.get('consumo_km_l', veiculo.get('consumo'))
             )
             nivel_val = veiculo.get(
-                "nivel_inicial_percent",
-                veiculo.get("nivel_inicial", veiculo.get("nivelBateriaOuTanquePct", 100.0)),
+                'nivel_inicial_percent',
+                veiculo.get(
+                    'nivel_inicial',
+                    veiculo.get('nivelBateriaOuTanquePct', 100.0),
+                ),
             )
 
             if cap_val is None or cons_val is None:
                 raise ParametrosVeiculoInvalidosError(
-                    "Veículo a combustão requer capacidade do tanque e consumo informados."
+                    'Veículo a combustão requer capacidade do tanque e consumo informados.'
                 )
 
             try:
@@ -295,7 +314,9 @@ def normalizar_parametros_veiculo(
                 cons = float(cons_val)
                 nivel = float(100.0 if nivel_val is None else nivel_val)
             except (ValueError, TypeError) as exc:
-                raise ParametrosVeiculoInvalidosError(f"Valor numérico inválido em veículo a combustão: {exc}") from exc
+                raise ParametrosVeiculoInvalidosError(
+                    f'Valor numérico inválido em veículo a combustão: {exc}'
+                ) from exc
 
             max_km, ef_km = calcular_autonomia_combustao(
                 cap, cons, nivel, penalizacao_relevo_percent
@@ -303,11 +324,11 @@ def normalizar_parametros_veiculo(
             return (propulsao, cap, cons, nivel, max_km, ef_km)
 
         raise ParametrosVeiculoInvalidosError(
-            f"Tipo de propulsão não suportado: {prop_bruta}."
+            f'Tipo de propulsão não suportado: {prop_bruta}.'
         )
 
     raise ParametrosVeiculoInvalidosError(
-        f"Tipo de parâmetro de veículo incompatível: {type(veiculo)}."
+        f'Tipo de parâmetro de veículo incompatível: {type(veiculo)}.'
     )
 
 
@@ -330,7 +351,9 @@ def interpolar_posicao_geometria(
     """
     total_pontos = len(pontos)
     if total_pontos == 0:
-        raise GeometriaRotaInvalidaError("Lista de pontos da geometria está vazia.")
+        raise GeometriaRotaInvalidaError(
+            'Lista de pontos da geometria está vazia.'
+        )
     if total_pontos == 1:
         return pontos[0]
 
@@ -376,7 +399,7 @@ def _dentro_limites_brasil(latitude: float, longitude: float) -> bool:
 
 def normalizar_geometria_entrada(
     geometria: Sequence[Any],
-    formato_geometria: str = "auto",
+    formato_geometria: str = 'auto',
 ) -> Sequence[Any]:
     """Normaliza a geometria para o formato nativo [(latitude, longitude), ...].
 
@@ -390,18 +413,18 @@ def normalizar_geometria_entrada(
     """
     if formato_geometria not in FORMATOS_GEOMETRIA:
         raise ValueError(
-            f"Formato de geometria inválido: {formato_geometria!r}. "
-            f"Use um de {FORMATOS_GEOMETRIA}."
+            f'Formato de geometria inválido: {formato_geometria!r}. '
+            f'Use um de {FORMATOS_GEOMETRIA}.'
         )
 
-    if formato_geometria == "lonlat":
+    if formato_geometria == 'lonlat':
         return converter_geometria_osrm(geometria)
-    if formato_geometria == "latlon" or not geometria:
+    if formato_geometria == 'latlon' or not geometria:
         return geometria
 
     try:
         pontos_latlon = [extrair_coordenadas(ponto) for ponto in geometria]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         # Deixa a validação de geometria reportar o erro original.
         return geometria
 
@@ -428,12 +451,15 @@ def normalizar_geometria_entrada(
 
 def projetar_paradas_rota(
     geometria: Sequence[Any],
-    veiculo: VeiculoCombustao | VeiculoEletrico | ParametrosVeiculo | dict[str, Any],
+    veiculo: VeiculoCombustao
+    | VeiculoEletrico
+    | ParametrosVeiculo
+    | dict[str, Any],
     politica: PoliticaReabastecimento | None = None,
     penalizacao_relevo_percent: float = 0.0,
     modo_estrito: bool = False,
     *,
-    formato_geometria: str = "auto",
+    formato_geometria: str = 'auto',
 ) -> ResultadoAutonomia:
     """Projeta paradas estratégicas de reabastecimento ou recarga ao longo da rota.
 
@@ -466,14 +492,16 @@ def projetar_paradas_rota(
             sucesso=False,
             solucao_segura=False,
             status=StatusAutonomia.PARAMETROS_INVALIDOS,
-            mensagem=f"Parâmetros do veículo inválidos: {exc}",
+            mensagem=f'Parâmetros do veículo inválidos: {exc}',
             politica_reabastecimento=pol,
-            observacao="Falha na validação de parâmetros do veículo.",
+            observacao='Falha na validação de parâmetros do veículo.',
         )
 
     # 2. Validação defensiva da geometria rodoviária
     try:
-        geometria_proc = normalizar_geometria_entrada(geometria, formato_geometria)
+        geometria_proc = normalizar_geometria_entrada(
+            geometria, formato_geometria
+        )
         pontos_validos = validar_geometria(geometria_proc)
     except Exception as exc:
         if modo_estrito:
@@ -482,12 +510,12 @@ def projetar_paradas_rota(
             sucesso=False,
             solucao_segura=False,
             status=StatusAutonomia.GEOMETRIA_INVALIDA,
-            mensagem=f"Geometria rodoviária inválida: {exc}",
+            mensagem=f'Geometria rodoviária inválida: {exc}',
             propulsao=propulsao,
             autonomia_maxima_km=round(autonomia_maxima_km, 2),
             autonomia_efetiva_km=round(autonomia_efetiva_km, 2),
             politica_reabastecimento=pol,
-            observacao="Falha na geometria fornecida. Coordenadas fictícias não foram geradas.",
+            observacao='Falha na geometria fornecida. Coordenadas fictícias não foram geradas.',
         )
 
     # 3. Cálculo das distâncias acumuladas reais na rodovia
@@ -499,8 +527,8 @@ def projetar_paradas_rota(
     if math.isclose(distancia_total_km, 0.0, abs_tol=1e-5):
         if nivel_inicial <= pol.reserva_critica_percent:
             msg = (
-                f"Nível inicial ({nivel_inicial:.1f}%) está na reserva crítica ou abaixo dela "
-                f"({pol.reserva_critica_percent:.1f}%)."
+                f'Nível inicial ({nivel_inicial:.1f}%) está na reserva crítica ou abaixo dela '
+                f'({pol.reserva_critica_percent:.1f}%).'
             )
             if modo_estrito:
                 raise ReservaCriticaVioladaError(msg)
@@ -517,14 +545,14 @@ def projetar_paradas_rota(
                 reserva_critica_percent=pol.reserva_critica_percent,
                 total_paradas=0,
                 politica_reabastecimento=pol,
-                observacao="Origem e destino coincidentes.",
+                observacao='Origem e destino coincidentes.',
             )
 
         return ResultadoAutonomia(
             sucesso=True,
             solucao_segura=True,
             status=StatusAutonomia.SEM_PARADAS_NECESSARIAS,
-            mensagem="Origem e destino coincidentes; nenhuma parada necessária.",
+            mensagem='Origem e destino coincidentes; nenhuma parada necessária.',
             propulsao=propulsao,
             autonomia_maxima_km=round(autonomia_maxima_km, 2),
             autonomia_efetiva_km=round(autonomia_efetiva_km, 2),
@@ -535,14 +563,14 @@ def projetar_paradas_rota(
             reserva_final_percent=round(nivel_inicial, 1),
             autonomia_final_km=round(autonomia_efetiva_km, 1),
             politica_reabastecimento=pol,
-            observacao="Origem e destino coincidentes.",
+            observacao='Origem e destino coincidentes.',
         )
 
     # 4. Verificação de nível inicial frente à reserva crítica
     if nivel_inicial <= pol.reserva_critica_percent:
         msg = (
-            f"Nível inicial do veículo ({nivel_inicial:.1f}%) está na reserva crítica ou abaixo dela "
-            f"({pol.reserva_critica_percent:.1f}%). Não é seguro iniciar a viagem rodoviária sem abastecimento prévio."
+            f'Nível inicial do veículo ({nivel_inicial:.1f}%) está na reserva crítica ou abaixo dela '
+            f'({pol.reserva_critica_percent:.1f}%). Não é seguro iniciar a viagem rodoviária sem abastecimento prévio.'
         )
         if modo_estrito:
             raise ReservaCriticaVioladaError(msg)
@@ -560,7 +588,7 @@ def projetar_paradas_rota(
             total_paradas=0,
             paradas=[],
             politica_reabastecimento=pol,
-            observacao="Veículo inicia em reserva crítica; viagem inviável com segurança.",
+            observacao='Veículo inicia em reserva crítica; viagem inviável com segurança.',
         )
 
     # 5. Avaliação de percurso direto sem paradas
@@ -568,12 +596,14 @@ def projetar_paradas_rota(
     reserva_esperada_destino = nivel_inicial - consumo_necessario_pct
 
     if reserva_esperada_destino >= pol.reserva_critica_percent:
-        autonomia_final = autonomia_maxima_km * (reserva_esperada_destino / 100.0)
+        autonomia_final = autonomia_maxima_km * (
+            reserva_esperada_destino / 100.0
+        )
         return ResultadoAutonomia(
             sucesso=True,
             solucao_segura=True,
             status=StatusAutonomia.SEM_PARADAS_NECESSARIAS,
-            mensagem="Autonomia inicial suficiente para completar a viagem respeitando a reserva crítica.",
+            mensagem='Autonomia inicial suficiente para completar a viagem respeitando a reserva crítica.',
             propulsao=propulsao,
             autonomia_maxima_km=round(autonomia_maxima_km, 2),
             autonomia_efetiva_km=round(autonomia_efetiva_km, 2),
@@ -586,7 +616,7 @@ def projetar_paradas_rota(
             autonomia_final_km=round(autonomia_final, 1),
             politica_reabastecimento=pol,
             estabelecimentos_confirmados=False,
-            observacao="Viagem direta sem paradas de abastecimento necessárias.",
+            observacao='Viagem direta sem paradas de abastecimento necessárias.',
         )
 
     # 6. Projeção incremental de paradas estratégicas
@@ -604,14 +634,24 @@ def projetar_paradas_rota(
     r_margem = pol.margem_seguranca_percent
 
     tipo_parada_enum = (
-        TipoParada.RECARGA if propulsao == TipoPropulsao.ELETRICO else TipoParada.COMBUSTIVEL
+        TipoParada.RECARGA
+        if propulsao == TipoPropulsao.ELETRICO
+        else TipoParada.COMBUSTIVEL
     )
-    rotulo_tipo = "recarga" if propulsao == TipoPropulsao.ELETRICO else "combustível"
-    icone = "Eletroposto" if propulsao == TipoPropulsao.ELETRICO else "Posto de Combustível"
+    rotulo_tipo = (
+        'recarga' if propulsao == TipoPropulsao.ELETRICO else 'combustível'
+    )
+    icone = (
+        'Eletroposto'
+        if propulsao == TipoPropulsao.ELETRICO
+        else 'Posto de Combustível'
+    )
 
     while distancia_acumulada_km < distancia_total_km:
         distancia_restante_km = distancia_total_km - distancia_acumulada_km
-        consumo_restante_pct = (distancia_restante_km / autonomia_maxima_km) * 100.0
+        consumo_restante_pct = (
+            distancia_restante_km / autonomia_maxima_km
+        ) * 100.0
         nivel_esperado_chegada = nivel_atual_pct - consumo_restante_pct
 
         # Se o veículo puder alcançar o destino sem romper a reserva crítica, conclui o planejamento
@@ -623,13 +663,15 @@ def projetar_paradas_rota(
         # Caso contrário, planeja parada antes que o nível caia abaixo da reserva crítica
         if nivel_atual_pct > r_margem:
             delta_consumo_pct = nivel_atual_pct - r_margem
-            alcance_trecho_km = autonomia_maxima_km * (delta_consumo_pct / 100.0)
+            alcance_trecho_km = autonomia_maxima_km * (
+                delta_consumo_pct / 100.0
+            )
             reserva_na_parada_pct = r_margem
         else:
             # Situação de fronteira: nível entre reserva crítica e margem de segurança
             delta_consumo_pct = nivel_atual_pct - r_critica
             if delta_consumo_pct <= 0.0:
-                msg = "Impossível manter a reserva crítica mínima na progressão do percurso."
+                msg = 'Impossível manter a reserva crítica mínima na progressão do percurso.'
                 if modo_estrito:
                     raise ReservaCriticaVioladaError(msg)
                 return ResultadoAutonomia(
@@ -646,15 +688,17 @@ def projetar_paradas_rota(
                     total_paradas=len(paradas),
                     paradas=paradas,
                     politica_reabastecimento=pol,
-                    observacao="Reserva crítica violada durante o planejamento.",
+                    observacao='Reserva crítica violada durante o planejamento.',
                 )
 
             # Usa metade da folga restante para posicionar a parada antes de violar a reserva
-            alcance_trecho_km = autonomia_maxima_km * ((delta_consumo_pct * 0.5) / 100.0)
+            alcance_trecho_km = autonomia_maxima_km * (
+                (delta_consumo_pct * 0.5) / 100.0
+            )
             reserva_na_parada_pct = nivel_atual_pct - (delta_consumo_pct * 0.5)
 
         if alcance_trecho_km <= 0.0:
-            msg = "Alcance do veículo insuficiente para avançar ao próximo ponto seguro."
+            msg = 'Alcance do veículo insuficiente para avançar ao próximo ponto seguro.'
             if modo_estrito:
                 raise AutonomiaInsuficienteError(msg)
             return ResultadoAutonomia(
@@ -671,7 +715,7 @@ def projetar_paradas_rota(
                 total_paradas=len(paradas),
                 paradas=paradas,
                 politica_reabastecimento=pol,
-                observacao="Autonomia insuficiente para assegurar parada segura.",
+                observacao='Autonomia insuficiente para assegurar parada segura.',
             )
 
         distancia_parada_km = distancia_acumulada_km + alcance_trecho_km
@@ -683,12 +727,14 @@ def projetar_paradas_rota(
         )
 
         ordem = len(paradas) + 1
-        autonomia_restante_km = autonomia_maxima_km * (reserva_na_parada_pct / 100.0)
+        autonomia_restante_km = autonomia_maxima_km * (
+            reserva_na_parada_pct / 100.0
+        )
 
         parada = ParadaProjetada(
-            id=f"parada-{ordem}",
+            id=f'parada-{ordem}',
             ordem=ordem,
-            nome=f"Ponto Projetado {ordem} ({icone} - km {distancia_parada_km:.1f})",
+            nome=f'Ponto Projetado {ordem} ({icone} - km {distancia_parada_km:.1f})',
             tipo=tipo_parada_enum,
             distancia_km=round(distancia_parada_km, 2),
             distancia_m=round(distancia_parada_m, 1),
@@ -701,10 +747,10 @@ def projetar_paradas_rota(
             estabelecimento_verificado=False,
             detalhes_estabelecimento=None,
             descricao=(
-                f"Parada estratégica {ordem} projetada no km {distancia_parada_km:.1f}. "
-                f"Nível de chegada estimado em {reserva_na_parada_pct:.1f}% (antes da reserva crítica de {r_critica:.1f}%). "
-                f"Nível estimado após {rotulo_tipo}: {meta_reabastecimento_pct:.1f}%. "
-                "Ponto projetado sobre a geometria da rota; estabelecimento físico não verificado em catálogo externo."
+                f'Parada estratégica {ordem} projetada no km {distancia_parada_km:.1f}. '
+                f'Nível de chegada estimado em {reserva_na_parada_pct:.1f}% (antes da reserva crítica de {r_critica:.1f}%). '
+                f'Nível estimado após {rotulo_tipo}: {meta_reabastecimento_pct:.1f}%. '
+                'Ponto projetado sobre a geometria da rota; estabelecimento físico não verificado em catálogo externo.'
             ),
         )
         paradas.append(parada)
@@ -715,7 +761,7 @@ def projetar_paradas_rota(
 
         # Proteção contra loops infinitos em parâmetros extremos
         if len(paradas) >= MAX_PARADAS_SEGURANCA:
-            msg = f"Limite de {MAX_PARADAS_SEGURANCA} paradas excedido; percurso inviável com a autonomia configurada."
+            msg = f'Limite de {MAX_PARADAS_SEGURANCA} paradas excedido; percurso inviável com a autonomia configurada.'
             if modo_estrito:
                 raise AutonomiaInsuficienteError(msg)
             return ResultadoAutonomia(
@@ -732,7 +778,7 @@ def projetar_paradas_rota(
                 total_paradas=len(paradas),
                 paradas=paradas,
                 politica_reabastecimento=pol,
-                observacao="Limite de paradas atingido.",
+                observacao='Limite de paradas atingido.',
             )
 
     autonomia_final_km = autonomia_maxima_km * (nivel_atual_pct / 100.0)
@@ -741,7 +787,7 @@ def projetar_paradas_rota(
         sucesso=True,
         solucao_segura=True,
         status=StatusAutonomia.PARADAS_NECESSARIAS,
-        mensagem=f"Projetadas {len(paradas)} parada(s) estratégica(s) ao longo da rota respeitando a reserva crítica.",
+        mensagem=f'Projetadas {len(paradas)} parada(s) estratégica(s) ao longo da rota respeitando a reserva crítica.',
         propulsao=propulsao,
         autonomia_maxima_km=round(autonomia_maxima_km, 2),
         autonomia_efetiva_km=round(autonomia_efetiva_km, 2),
@@ -755,8 +801,8 @@ def projetar_paradas_rota(
         politica_reabastecimento=pol,
         estabelecimentos_confirmados=False,
         observacao=(
-            "Pontos de parada calculados matematicamente sobre a geometria da rodovia com base na autonomia e reserva crítica. "
-            "Não representam estabelecimentos físicos confirmados por catálogo ou fornecedor externo."
+            'Pontos de parada calculados matematicamente sobre a geometria da rodovia com base na autonomia e reserva crítica. '
+            'Não representam estabelecimentos físicos confirmados por catálogo ou fornecedor externo.'
         ),
     )
 
@@ -769,18 +815,23 @@ def projetar_paradas_rota(
 class PostosService:
     """Serviço de domínio para cálculo de autonomia e projeção de paradas."""
 
-    def __init__(self, politica_padrao: PoliticaReabastecimento | None = None) -> None:
+    def __init__(
+        self, politica_padrao: PoliticaReabastecimento | None = None
+    ) -> None:
         self.politica_padrao = politica_padrao or PoliticaReabastecimento()
 
     def calcular_paradas(
         self,
         geometria: Sequence[Any],
-        veiculo: VeiculoCombustao | VeiculoEletrico | ParametrosVeiculo | dict[str, Any],
+        veiculo: VeiculoCombustao
+        | VeiculoEletrico
+        | ParametrosVeiculo
+        | dict[str, Any],
         politica: PoliticaReabastecimento | None = None,
         penalizacao_relevo_percent: float = 0.0,
         modo_estrito: bool = False,
         *,
-        formato_geometria: str = "auto",
+        formato_geometria: str = 'auto',
     ) -> ResultadoAutonomia:
         """Calcula de forma síncrona a autonomia e as paradas estratégicas na rota."""
         pol = politica or self.politica_padrao
@@ -796,12 +847,15 @@ class PostosService:
     async def calcular_paradas_async(
         self,
         geometria: Sequence[Any],
-        veiculo: VeiculoCombustao | VeiculoEletrico | ParametrosVeiculo | dict[str, Any],
+        veiculo: VeiculoCombustao
+        | VeiculoEletrico
+        | ParametrosVeiculo
+        | dict[str, Any],
         politica: PoliticaReabastecimento | None = None,
         penalizacao_relevo_percent: float = 0.0,
         modo_estrito: bool = False,
         *,
-        formato_geometria: str = "auto",
+        formato_geometria: str = 'auto',
     ) -> ResultadoAutonomia:
         """Executa a projeção de paradas de maneira não-bloqueante no loop do asyncio.
 

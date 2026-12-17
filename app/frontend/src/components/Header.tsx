@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef } from 'react';
 
-import type { Usuario } from '../types/domain';
+import type { CadastroLocalPayload, LoginLocalPayload, Usuario } from '../types/domain';
+import { LocalAuthForm } from './LocalAuthForm';
 
 const AVATAR_PADRAO = 'https://lh3.googleusercontent.com/a/default-user=s96-c';
 
@@ -52,6 +53,8 @@ interface LoginCardProps {
   isBusy?: boolean;
   onGoogleCredential: (credential: string) => void;
   onVisitorLogin: () => void;
+  onPasswordLogin: (payload: LoginLocalPayload) => Promise<void>;
+  onRegister: (payload: CadastroLocalPayload) => Promise<void>;
 }
 
 export function LoginCard({
@@ -59,6 +62,8 @@ export function LoginCard({
   isBusy = false,
   onGoogleCredential,
   onVisitorLogin,
+  onPasswordLogin,
+  onRegister,
 }: LoginCardProps) {
   const googleButtonRef = useRef<HTMLDivElement>(null);
 
@@ -107,28 +112,34 @@ export function LoginCard({
         Autenticação Necessária
       </h2>
       <p className="login-description">
-        Faça login com sua Conta Google para acessar o planejador de viagens.
+        Entre com sua conta ou crie uma nova para acessar o planejador de viagens.
       </p>
 
-      <div className="login-actions">
-        <div
-          ref={googleButtonRef}
-          className="google-button-container"
-          aria-label="Entrar com Google"
-        >
-          {googleClientId ? null : <p className="login-unavailable">Login Google indisponível.</p>}
-        </div>
+      <div className="login-methods">
+        <LocalAuthForm isBusy={isBusy} onLogin={onPasswordLogin} onRegister={onRegister} />
 
-        <div className="visitor-login">
-          <p>Ambiente de teste / desenvolvimento:</p>
-          <button
-            type="button"
-            className="btn btn-toggle"
-            disabled={isBusy}
-            onClick={onVisitorLogin}
+        <div className="login-actions">
+          <div
+            ref={googleButtonRef}
+            className="google-button-container"
+            aria-label="Entrar com Google"
           >
-            {isBusy ? 'Entrando...' : '👤 Entrar como Visitante'}
-          </button>
+            {googleClientId ? null : (
+              <p className="login-unavailable">Login Google indisponível.</p>
+            )}
+          </div>
+
+          <div className="visitor-login">
+            <p>Acesso rápido sem cadastro:</p>
+            <button
+              type="button"
+              className="btn btn-toggle"
+              disabled={isBusy}
+              onClick={onVisitorLogin}
+            >
+              {isBusy ? 'Entrando...' : '👤 Entrar como Visitante'}
+            </button>
+          </div>
         </div>
       </div>
     </section>

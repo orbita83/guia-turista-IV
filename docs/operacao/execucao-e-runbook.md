@@ -25,7 +25,31 @@ npm run dev --workspace @guia/backend
 npm run dev --workspace @guia/frontend
 ```
 
-O script do frontend executa Vite+; o script do backend inicia Uvicorn via `uv`.
+O script do frontend executa Vite+; o script do backend executa `uv run task run`.
+
+## Subida com Docker
+
+Com o `.env` configurado (`SECRET_KEY` de 32 caracteres ou mais e as variáveis `POSTGRES_*`), a raiz do monorepo sobe banco, API e site juntos. A migração roda sozinha antes da API; se ela falhar, a API não sobe.
+
+```bash
+docker compose up -d --build   # sobe banco, API e site, com o esquema migrado
+docker compose ps              # banco e API ficam "healthy"; o site fica em :8080
+docker compose logs -f api     # acompanha a migração e as requisições
+docker compose stop            # para sem apagar dados
+docker compose down            # remove os contêineres e mantém os volumes
+docker compose down -v         # apaga também o banco e as viagens (irreversível)
+```
+
+A API fica em `http://localhost:8001` (`/healthz`, `/readyz`, `/docs`). A SPA em `npm run dev --workspace @guia/frontend` usa essa API pelo proxy do Vite. O `.env` não entra na imagem: as variáveis chegam pelo `env_file` do Compose, e `DATABASE_URL` aponta para `banco:5432`.
+
+Observações:
+
+- `POSTGRES_PASSWORD` deve ser alfanumérica: o Compose a monta dentro da `DATABASE_URL` sem codificação de URL.
+- Se a migração falhar, a API não sobe e o serviço aparece como `Restarting`; a causa está em `docker compose logs api`.
+- A porta 8001 é a mesma do `npm run dev` do backend: use um ou outro.
+- `docker compose stop api` deve terminar com código 0. Durante a migração o SIGTERM só é tratado depois dela; se demorar, o Docker mata o contêiner (137) após 10 s.
+
+As viagens ficam no PostgreSQL, no volume `postgres_data`, e sobrevivem ao `docker compose down`. O arquivo `viagens.json` antigo não é mais lido nem importado; o volume `viagens_data` das versões anteriores pode ser removido com `docker volume rm`.
 
 ## Verificação rápida
 
@@ -42,6 +66,15 @@ npm run check
 npm test
 npm run build
 ```
+
+Só o backend, em `app/backend`:
+
+```bash
+uv sync
+uv run task test
+```
+
+`task test` roda lint, tipos, testes e cobertura mínima de 91%. Para um teste: `uv run pytest -k <nome>`.
 
 ## Diagnóstico
 
@@ -68,11 +101,10 @@ Antes de homologação/produção, definir:
 
 - processo de build e publicação;
 - servidor/proxy e domínios da API;
-- armazenamento durável concorrente;
 - HTTPS, domínios e CORS;
 - secrets manager;
 - SLO, alertas, backup e recuperação;
-- migração do JSON se houver múltiplas instâncias.
+- trava de requisições ativas compartilhada, se houver múltiplas instâncias (DK-08).
 
 Referência da organização do repositório: [ADR-002 — Monorepo com Turborepo](../arquitetura/decisoes/ADR-002-monorepo-com-turborepo.md).
 

@@ -38,23 +38,21 @@ app/backend/
 │   │   ├── gpx_service.py            # Exportação de arquivos GPX 1.1
 │   │   ├── postos_service.py         # Sugestões de abastecimento e recarga
 │   │   ├── rota_service.py           # Rotas OSRM, geometria e alternativas
-│   │   └── storage_service.py        # Persistência JSON atômica por usuário
+│   │   └── trip_service.py           # Viagens no PostgreSQL e gravação em segundo plano
 │   └── main.py                       # Aplicação, lifespan, middlewares e probes
 ├── static/
-│   └── data/
-│       └── viagens.json              # Histórico persistido por identificador de usuário
+│   └── data/                         # Dados de referência (estados, catálogos)
 ├── tests/
 │   ├── conftest.py                   # Fixtures e isolamento dos testes
 │   ├── test_roteiros.py              # Testes de rotas, concorrência e streaming
 │   └── test_settings.py              # Testes das configurações
-├── requirements.txt                  # Dependências de execução Python
-├── requirements-dev.txt              # Ferramentas de desenvolvimento e testes
-├── requirements.lock                 # Versões instaladas e validadas
+├── pyproject.toml                # Dependências, Ruff, mypy, pytest e tarefas
+├── uv.lock                       # Versões instaladas e validadas
 ├── .env                              # Configuração local; não versionar
 └── .env.example                      # Modelo sem segredos; pode ser versionado
 ```
 
-**Estado da árvore:** a aplicação FastAPI, os dados de referência e os testes estão em `app/backend`. O backend é dono de `app/backend/static/data/viagens.json`; no primeiro startup, se esse arquivo não existir e o arquivo antigo `static/data/viagens.json` estiver presente, a API valida a estrutura e copia os dados sem remover a origem. A origem fica preservada como backup.
+**Estado da árvore:** a aplicação FastAPI, os dados de referência e os testes estão em `app/backend`. As viagens ficam no PostgreSQL; não há persistência em arquivo.
 
 ## Organização por camadas
 
@@ -65,7 +63,7 @@ flowchart TB
     ROUTERS --> SERVICES[app/services<br>regras e integrações]
     ROUTERS --> CORE[app/core<br>configuração e políticas]
     SERVICES --> CORE
-    SERVICES --> STORE[(static/data/viagens.json)]
+    SERVICES --> STORE[(PostgreSQL)]
     SERVICES --> EXTERNAL[Provedores externos]
 ```
 
@@ -76,7 +74,7 @@ flowchart TB
 | HTTP | `app/routers/` | Traduzir HTTP para casos de uso, coordenar respostas e erros | Fonte |
 | Contratos | `app/schemas/` | Validar e serializar dados com Pydantic v2 | Fonte |
 | Serviços | `app/services/` | Integrar provedores e executar cálculos e persistência | Fonte |
-| Dados | `static/data/viagens.json` | Persistência isolada por usuário com file lock | Fonte |
+| Dados | PostgreSQL (`trips`, `visited_attractions`) | Persistência isolada por `user_id`, com repository e transação no service | Fonte |
 
 ## Núcleo transversal (`app/core`)
 
@@ -129,7 +127,7 @@ Consulte o [catálogo de contratos](../api/contratos.md) para distinguir método
 | `custos_service.py` | percurso, veículo, energia e passageiros | custos, pedágios, emissões e rateio | cálculo local |
 | `gemini_service.py` | destino, clima, perfil e catálogo | guia integral ou chunks | Google Gemini |
 | `gpx_service.py` | geometria, waypoints e relevo | XML GPX 1.1 | cálculo local |
-| `storage_service.py` | usuário e roteiro | histórico persistido | arquivo JSON |
+| `trip_service.py` | usuário e roteiro | histórico persistido | PostgreSQL |
 
 ## Ciclo de vida e recursos
 
@@ -143,12 +141,10 @@ Os passos 1 a 4 são explícitos ou diretamente derivados da fonte. O encerramen
 
 ## Persistência
 
-- **Fonte:** viagens são agrupadas pelo identificador do usuário em `viagens.json`.
-- **Monólito:** gravações usam lock de thread. **API reorganizada:** usa lock de thread e substituição atômica do arquivo.
-- **Fonte:** novas viagens podem ser persistidas via `BackgroundTasks` após a resposta.
-- **Derivado:** leitura e exclusão devem usar a mesma disciplina de sincronização para não observar estado parcial.
-- **Transição:** como os locks das duas aplicações não são compartilhados entre processos, não executar simultaneamente operações de escrita nas duas aplicações até que o adaptador legado seja aposentado ou ambas usem um lock interprocesso comum.
-- **Questão em aberto:** formato, versionamento, limite de tamanho e política de retenção do arquivo.
+- **Fonte:** cada viagem é uma linha de `trips` (payload em JSONB) com `user_id`; visitas ficam em `visited_attractions`. Toda consulta filtra por `user_id`.
+- **Fonte:** `POST /roteiros/planejar` não segura conexão durante o planejamento; a viagem é gravada por `BackgroundTasks` com sessão própria, e desconectar antes da resposta não grava nada.
+- **Fonte:** o SSE lê `userTripCount` uma vez, em sessão curta, antes de abrir o stream.
+- **Questão em aberto:** política de retenção das viagens.
 
 ## Fronteiras de responsabilidade
 

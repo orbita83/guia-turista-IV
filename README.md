@@ -17,8 +17,8 @@ funcionalidades de produto.
 ### 1. Clonar o Repositório e Acessar a Pasta
 
 ```bash
-git clone https://github.com/maykolsampaio/guia-turista-inteligente.git
-cd guia-turista-inteligente
+git clone https://github.com/orbita83/guia-turista-IV.git
+cd guia-turista-IV
 ```
 
 ---
@@ -26,15 +26,22 @@ cd guia-turista-inteligente
 ## 2. Instalar as dependências
 
 Instale Node.js conforme `.node-version`, npm e [uv](https://docs.astral.sh/uv/).
-O workspace do backend instala/usa as dependências Python fixadas em
-`app/backend/requirements.lock` via `uv run`.
+As dependências Python ficam travadas em `app/backend/uv.lock`, com Python 3.14.
+O `uv` baixa a versão certa e instala tudo com:
+
+```powershell
+cd app/backend
+uv sync
+```
 
 ---
 
 ### 3. Configurar as chaves e variáveis de ambiente
 
-Copie `.env.example` para `.env` na raiz. Preencha `GEMINI_API_KEY` para ativar a
-geração de guia; sem a chave, o backend mantém o texto de contingência existente.
+Copie `.env.example` para `.env` na raiz. Troque `SECRET_KEY` por um valor novo,
+gerado com `python -c "import secrets; print(secrets.token_hex(32))"`. Troque também
+`POSTGRES_PASSWORD` (apenas letras e números) e repita a senha em `DATABASE_URL`.
+Preencha `GEMINI_API_KEY` para ativar a geração de guia; sem a chave, o backend mantém o texto de contingência existente.
 `GOOGLE_CLIENT_ID` pode ser ajustado para o projeto OAuth correspondente. Não
 publique `SECRET_KEY` nem a chave Gemini.
 
@@ -42,7 +49,23 @@ publique `SECRET_KEY` nem a chave Gemini.
 
 ### 4. Iniciar a aplicação
 
+#### Tudo em contêineres
+
 ```bash
+docker compose up -d --build
+```
+
+Sobe o PostgreSQL, a API (porta 8001) com o esquema migrado e o site em
+`http://localhost:8080`. Este caminho não exige o passo 2. Logs, parada e remoção de dados estão em
+[`docs/operacao/execucao-e-runbook.md`](docs/operacao/execucao-e-runbook.md#subida-com-docker).
+
+#### Desenvolvimento com recarga automática
+
+```bash
+docker compose up -d banco
+cd app/backend
+uv run alembic upgrade head
+cd ../..
 npm install
 npm run dev
 ```
@@ -72,6 +95,13 @@ Os workspaces disponibilizam comandos de verificação pelo Turborepo:
 npm run check
 npm test
 npm run build
+```
+
+No backend, um único comando executa lint, tipos, testes e cobertura:
+
+```powershell
+cd app/backend
+uv run task test
 ```
 
 Para executar um workspace isoladamente:

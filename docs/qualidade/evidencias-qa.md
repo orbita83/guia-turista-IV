@@ -1,3 +1,39 @@
+# Evidências de QA — 17/12/2026 (issue #36)
+
+Verificação sobre a `development` em `31888a3` com a mudança da issue #46, em Windows 11 e Docker 29.9.3. O ambiente local saiu de um clone novo, com `.env` descartável e sem chave do Gemini.
+
+| Gate | Resultado |
+| --- | --- |
+| `uv run task test` | 645 aprovados, cobertura 94% |
+| `npm run check` e `npm test` do frontend | sem erros; 307 aprovados |
+| `uv run alembic check`, `downgrade -1` e `upgrade head` | sem diferença; ida e volta concluídas |
+
+## Roteiro por HTTP
+
+| Passo | Local (`:8080`) | Público (GuaraCloud) |
+| --- | --- | --- |
+| `/readyz` e `/docs` | 200 | 200 |
+| Cadastro e login | 201 e 200 | 201 e 200 |
+| Planejar Recife para Salvador | 200 | 200 |
+| Guia em stream | contingência, sem chave | chegou em pedaços; primeiro texto aos 35 s, e outra chamada caiu na contingência aos 60 s |
+| Marcar atrativo e exportar GPX | 200 | 200 |
+| Sem token, conta alheia, GPX alheio | 401, 403, 404 | 401, 403, 404 |
+| Visitante: entrar e sair | 200 e 204 | 200 e 204 |
+| Lista leve e viagem por ID (#46) | 5 KB e 200 | ainda não publicado |
+| Viagem depois de `docker compose down` e `up` | 200 | não verificado |
+| Senha em `users` | hash Argon2id | não verificado |
+
+As duas rodadas completas seguidas no local terminaram sem falha. Em rodadas posteriores, o OSRM ficou indisponível uma vez: a viagem foi salva como "Rota indisponível" e o GPX respondeu 422.
+
+As contas criadas no endereço público foram apagadas ao fim do roteiro.
+
+## Não verificado
+
+- Roteiro pela SPA no navegador, login Google e persistência após novo deploy.
+- Ensaio da equipe e plano sem internet com as imagens já baixadas.
+
+---
+
 # Evidências de QA — 28/10/2026
 
 Verificação realizada sobre a `development` baseada em `37c67f9`, preservando as atualizações da equipe. A baseline tinha 40 testes Python e 135 Vitest aprovados, mas o check falhava com 21 erros no backend. O endpoint SSE ainda não existia nessa base.
@@ -17,7 +53,7 @@ O [log completo](evidencias/gates.txt) foi produzido com cache desativado (`TURB
 
 | Área | Prova |
 | --- | --- |
-| SSE backend | `app/backend/tests/test_streaming.py`: fragmentos, conclusão, contingência após falha, timeout, validação, 401/422/409 e erro terminal seguro |
+| SSE backend | `app/backend/tests/api/test_streaming.py`: fragmentos, conclusão, contingência após falha, timeout, validação, 401/422/409 e erro terminal seguro |
 | Concorrência real | Uvicorn TCP em porta livre: primeiro fragmento liberado por barreira, segundo pedido equivalente recebe 409 antes do fim do primeiro |
 | Cancelamento | Fechar conexão cancela espera, fecha iterador/provedor e libera reserva; nova solicitação é aceita. Falha ao fechar também não prende a reserva |
 | Isolamento | `test_history_isolation.py`: histórico Alice/Bob separado e tentativa de apagar viagem alheia mantém o dado intacto; exportação JSON isolada coberta na suíte anterior |

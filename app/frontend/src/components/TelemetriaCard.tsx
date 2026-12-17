@@ -303,7 +303,9 @@ export function TelemetriaCard({
                 >
                   {sessionData
                     ? sessionData.persistence === 'permanente'
-                      ? 'Permanente (conta Google)'
+                      ? sessionData.kind === 'local'
+                        ? 'Permanente (conta local)'
+                        : 'Permanente (conta Google)'
                       : 'Temporária (visitante)'
                     : 'Aguardando dados'}
                 </dd>
