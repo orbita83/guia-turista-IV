@@ -119,7 +119,7 @@ async def test_google_login_grava_atualiza_e_sobrevive_a_novo_cliente(
         me_cookie = await fresh_client.get('/api/v1/usuarios/me')
 
     assert me_bearer.status_code == httpx.codes.OK
-    assert me_bearer.json()['id'] == int(user_body['id'])
+    assert me_bearer.json()['id'] == user_body['id']
     assert me_cookie.status_code == httpx.codes.OK
 
     second = await api.post(GOOGLE_URL, json={'credential': 'tok-2'})
@@ -157,6 +157,7 @@ async def test_google_login_rejeita_emissor_invalido_ou_email_nao_verificado(
 async def test_google_login_com_email_local_retorna_409_sem_perder_visitante(
     api: httpx.AsyncClient, db_session: AsyncSession, local_user: User
 ) -> None:
+    local_id = local_user.id
     visitor_res = await api.post(VISITOR_URL)
     assert visitor_res.status_code == httpx.codes.OK
     visitor_id = int(visitor_res.json()['usuario']['id'])
@@ -175,9 +176,9 @@ async def test_google_login_com_email_local_retorna_409_sem_perder_visitante(
     }
     still_visitor = await api.get('/api/v1/usuarios/me')
     assert still_visitor.status_code == httpx.codes.OK
-    assert still_visitor.json()['id'] == visitor_id
+    assert still_visitor.json()['id'] == str(visitor_id)
     db_session.expire_all()
-    db_local = await db_session.get(User, local_user.id)
+    db_local = await db_session.get(User, local_id)
     assert db_local is not None
     assert db_local.kind is UserKind.local
     assert await db_session.get(User, visitor_id) is not None
@@ -187,6 +188,7 @@ async def test_google_login_com_email_local_retorna_409_sem_perder_visitante(
 async def test_visitante_cria_2h_limpa_vencidos_e_limita_exp_do_jwt(
     api: httpx.AsyncClient, db_session: AsyncSession, local_user: User
 ) -> None:
+    local_id = local_user.id
     expired_old = UserFactory.build(
         visitante=True, expires_at=START - timedelta(minutes=1)
     )
@@ -230,7 +232,7 @@ async def test_visitante_cria_2h_limpa_vencidos_e_limita_exp_do_jwt(
     assert created.restores_user_id is None
     assert await db_session.get(User, expired_id) is None
     assert await db_session.get(User, active_id) is not None
-    assert await db_session.get(User, local_user.id) is not None
+    assert await db_session.get(User, local_id) is not None
 
 
 @pytest.mark.asyncio
@@ -397,7 +399,7 @@ async def test_put_usuario_retorna_403_para_conta_google_e_visitante(
     _override_google_http(_google_payload())
     update_payload = {
         'nome': 'Nome Alterado',
-        'email': 'alterado@example.test',
+        'email': 'alterado@example.com',
         'senha': 'nova-senha-valida',
     }
 

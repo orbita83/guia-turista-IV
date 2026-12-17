@@ -63,6 +63,7 @@ def client(
     db_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
+    import app.routers.trips as trips_router
     import app.services.trips as trip_services
 
     async def unavailable_osm(
@@ -71,11 +72,15 @@ def client(
         return [], 'indisponivel'
 
     monkeypatch.setattr(trip_services, 'buscar_atrativos_osm', unavailable_osm)
+    trips_router._recent_requests.clear()
+    trips_router._active_requests.clear()
     app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_storage] = lambda: storage
     with TestClient(app) as test_client:
         test_client.app.state.trip_storage = storage  # type: ignore[attr-defined]
         yield test_client
+    trips_router._recent_requests.clear()
+    trips_router._active_requests.clear()
     app.dependency_overrides.clear()
 
 
