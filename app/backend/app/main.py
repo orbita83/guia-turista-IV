@@ -11,6 +11,7 @@ from uuid import uuid4
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -33,6 +34,7 @@ from app.dependencies import CurrentUser, SessionFactoryDep, TripServiceDep
 from app.routers import auth, streaming, tokens, trips, users
 
 REQUEST_ID_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,64}')
+GZIP_MINIMUM_SIZE_BYTES = 1024
 
 API_DESCRIPTION = """
 Planeja viagens de carro pelo Brasil: rota, custos, clima, atrativos e um
@@ -169,6 +171,10 @@ app = FastAPI(
     description=API_DESCRIPTION,
     openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
+)
+app.add_middleware(
+    GZipMiddleware,
+    minimum_size=GZIP_MINIMUM_SIZE_BYTES,
 )
 app.add_middleware(
     CORSMiddleware,

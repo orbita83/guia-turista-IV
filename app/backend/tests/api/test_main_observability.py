@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from http import HTTPStatus
 from unittest.mock import AsyncMock
 
@@ -9,8 +10,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import main
 from app.core.circuit_breaker import CircuitState
-from app.dependencies import get_session_factory
+from app.dependencies import get_current_account, get_session_factory
 from app.main import app
+from app.routers import streaming
+from tests.conftest import authenticated_account
 
 
 @pytest.mark.asyncio
@@ -150,3 +153,56 @@ def test_http_client_is_closed_after_successful_lifespan() -> None:
         assert not http_client.is_closed
 
     assert http_client.is_closed
+
+
+def test_gzip_comprime_openapi_quando_cliente_aceita_gzip() -> None:
+    with TestClient(app) as client:
+        response = client.get(
+            '/openapi.json', headers={'Accept-Encoding': 'gzip'}
+        )
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.headers.get('content-encoding') == 'gzip'
+    assert 'Accept-Encoding' in response.headers.get('vary', '')
+    assert '/api/v1/roteiros/planejar' in response.json()['paths']
+
+
+def test_gzip_nao_comprime_stream_sse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample_text = 'Dia 1 em Salvador. ' * 120
+
+    async def fake_stream(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[tuple[str, dict[str, object]]]:
+        yield ('chunk', {'chunk': sample_text, 'done': False})
+        yield (
+            'done',
+            {
+                'done': True,
+                'text': sample_text,
+                'diagnostico_ia': {'status': 'ok'},
+            },
+        )
+
+    monkeypatch.setattr(
+        streaming, 'stream_guide_with_diagnostics', fake_stream
+    )
+    monkeypatch.setattr(
+        streaming, 'count_trips_in_own_session', AsyncMock(return_value=0)
+    )
+    app.dependency_overrides[get_current_account] = authenticated_account
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                '/api/v1/roteiros/stream-guia',
+                json={'destino': 'Salvador, BA', 'dias_estadia': 2},
+                headers={'Accept-Encoding': 'gzip'},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.headers['content-type'].startswith('text/event-stream')
+    assert 'content-encoding' not in response.headers
+    assert 'event: done' in response.text
