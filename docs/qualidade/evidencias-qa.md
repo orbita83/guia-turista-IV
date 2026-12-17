@@ -17,7 +17,7 @@ O [log completo](evidencias/gates.txt) foi produzido com cache desativado (`TURB
 
 | Área | Prova |
 | --- | --- |
-| SSE backend | `app/backend/tests/test_streaming.py`: fragmentos, conclusão, contingência após falha, timeout, validação, 401/422/409 e erro terminal seguro |
+| SSE backend | `app/backend/tests/api/test_streaming.py`: fragmentos, conclusão, contingência após falha, timeout, validação, 401/422/409 e erro terminal seguro |
 | Concorrência real | Uvicorn TCP em porta livre: primeiro fragmento liberado por barreira, segundo pedido equivalente recebe 409 antes do fim do primeiro |
 | Cancelamento | Fechar conexão cancela espera, fecha iterador/provedor e libera reserva; nova solicitação é aceita. Falha ao fechar também não prende a reserva |
 | Isolamento | `test_history_isolation.py`: histórico Alice/Bob separado e tentativa de apagar viagem alheia mantém o dado intacto; exportação JSON isolada coberta na suíte anterior |

@@ -1,0 +1,76 @@
+name: Verificação
+
+on:
+  pull_request:
+    branches: [development, main]
+  push:
+    branches: [development, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verificacao-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint, tipos, testes e cobertura)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app/backend
+    env:
+      # Falha se o uv.lock não corresponder ao pyproject.toml.
+      UV_LOCKED: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: app/backend/uv.lock
+
+      - name: Instalar dependências
+        run: uv sync
+
+      - name: Lint
+        run: uv run task lint
+
+      - name: Formatação
+        run: uv run ruff format --check
+
+      - name: Tipos
+        run: uv run task typecheck
+
+      # O runner já tem Docker: o testcontainers sobe o PostgreSQL 18.
+      # Sem o -p no:warnings do addopts, e com "never awaited" como erro
+      # (AS-03). O piso de cobertura vem de fail_under no pyproject.toml.
+      - name: Testes com cobertura
+        run: >-
+          uv run pytest -o addopts=""
+          -W error::RuntimeWarning
+          -W error::pytest.PytestUnraisableExceptionWarning
+          --cov=app --cov-config=pyproject.toml --cov-report=term-missing
+
+  frontend:
+    name: Frontend (check e testes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Check
+        run: npm run check --workspace @guia/frontend
+
+      - name: Testes
+        run: npm test --workspace @guia/frontend

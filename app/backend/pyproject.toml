@@ -166,7 +166,7 @@ asyncio_default_fixture_loop_scope = 'function'
 source = ['app']
 
 [tool.coverage.report]
-fail_under = 91
+fail_under = 93
 show_missing = true
 skip_empty = true
 
