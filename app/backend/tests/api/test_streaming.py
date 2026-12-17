@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -10,38 +9,11 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.config import get_settings
-from app.core.security import TokenClaims
 from app.dependencies import get_current_account, get_session_factory
-from app.models import User, UserKind
 from app.routers import streaming
 from app.services import guide
 from app.services.auth import AuthenticatedAccount
-from tests.conftest import OpenSessionCounter
-
-
-def _account(
-    user_id: int = 1,
-    name: str = 'Viajante',
-    kind: UserKind = UserKind.visitante,
-) -> AuthenticatedAccount:
-    now = datetime.now(UTC)
-    user = User(
-        name=name,
-        kind=kind,
-        expires_at=(
-            now + timedelta(hours=2) if kind == UserKind.visitante else None
-        ),
-    )
-    user.id = user_id
-    return AuthenticatedAccount(
-        user=user,
-        claims=TokenClaims(
-            subject=str(user_id),
-            auth_time=now,
-            expires_at=now + timedelta(minutes=30),
-        ),
-    )
-
+from tests.conftest import OpenSessionCounter, authenticated_account
 
 VALID = '📍 Pontos turísticos\nMuseu e praça.\n\n🍽️ Culinária\nPratos regionais.\n\n💡 Dica de ouro\nConfirme horários.'
 
@@ -191,7 +163,7 @@ def create_test_app(user_override=True):
     if user_override:
 
         def default_account() -> AuthenticatedAccount:
-            return _account()
+            return authenticated_account()
 
         app.dependency_overrides[get_current_account] = default_account
     return app
@@ -252,7 +224,7 @@ async def test_real_simultaneous_calls_conflict_but_another_user_can_generate(
 
     async def user(request: Request):
         user_key = request.headers.get('x-test-user', 'user-1')
-        return _account(user_id=2 if user_key == 'user-2' else 1)
+        return authenticated_account(user_id=2 if user_key == 'user-2' else 1)
 
     app.dependency_overrides[get_current_account] = user
     started = asyncio.Event()
@@ -358,8 +330,8 @@ async def test_uvicorn_delivers_fragment_before_completion_and_releases_on_disco
 
     app = main.app
     previous_overrides = app.dependency_overrides.copy()
-    app.dependency_overrides[get_current_account] = lambda: _account(
-        user_id=10
+    app.dependency_overrides[get_current_account] = lambda: (
+        authenticated_account(user_id=10)
     )
     app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
@@ -482,8 +454,8 @@ async def test_metrics_record_fallback_and_safe_failure(
 
     app = main.app
     previous = app.dependency_overrides.copy()
-    app.dependency_overrides[get_current_account] = lambda: _account(
-        user_id=11
+    app.dependency_overrides[get_current_account] = lambda: (
+        authenticated_account(user_id=11)
     )
     app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
