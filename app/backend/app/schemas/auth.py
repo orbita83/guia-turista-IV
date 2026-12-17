@@ -8,7 +8,7 @@ class User(BaseModel):
     nome: str
     email: str = ''
     foto: str = ''
-    tipo: Literal['google', 'visitante']
+    tipo: Literal['local', 'google', 'visitante']
 
 
 class GoogleLoginRequest(BaseModel):

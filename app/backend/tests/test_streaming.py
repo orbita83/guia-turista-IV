@@ -2,17 +2,46 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from starlette.middleware.sessions import SessionMiddleware
 
 from app.core.config import get_settings
-from app.dependencies import get_current_user
+from app.core.security import TokenClaims
+from app.dependencies import get_current_account, get_session_factory
+from app.models import User, UserKind
 from app.routers import streaming
 from app.services import guide
+from app.services.auth import AuthenticatedAccount
+from app.services.sessions import storage_user_key
+
+
+def _account(
+    user_id: int = 1,
+    name: str = 'Viajante',
+    kind: UserKind = UserKind.visitante,
+) -> AuthenticatedAccount:
+    now = datetime.now(UTC)
+    user = User(
+        name=name,
+        kind=kind,
+        expires_at=(
+            now + timedelta(hours=2) if kind == UserKind.visitante else None
+        ),
+    )
+    user.id = user_id
+    return AuthenticatedAccount(
+        user=user,
+        claims=TokenClaims(
+            subject=str(user_id),
+            auth_time=now,
+            expires_at=now + timedelta(minutes=30),
+        ),
+    )
+
 
 VALID = '📍 Pontos turísticos\nMuseu e praça.\n\n🍽️ Culinária\nPratos regionais.\n\n💡 Dica de ouro\nConfirme horários.'
 
@@ -158,13 +187,13 @@ async def test_provider_deadline_replaces_without_hanging(monkeypatch):
 
 def create_test_app(user_override=True):
     app = FastAPI()
-    app.add_middleware(SessionMiddleware, secret_key='test-stream-session')
     app.include_router(streaming.router)
     if user_override:
-        app.dependency_overrides[get_current_user] = lambda: {
-            'id': 'user-1',
-            'tipo': 'visitante',
-        }
+
+        def default_account() -> AuthenticatedAccount:
+            return _account()
+
+        app.dependency_overrides[get_current_account] = default_account
     return app
 
 
@@ -221,12 +250,12 @@ async def test_real_simultaneous_calls_conflict_but_another_user_can_generate(
     from fastapi import Request
 
     app = create_test_app()
-    app.dependency_overrides[get_current_user] = lambda request: None
 
     async def user(request: Request):
-        return {'id': request.headers.get('x-test-user', 'user-1')}
+        user_key = request.headers.get('x-test-user', 'user-1')
+        return _account(user_id=2 if user_key == 'user-2' else 1)
 
-    app.dependency_overrides[get_current_user] = user
+    app.dependency_overrides[get_current_account] = user
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -330,7 +359,9 @@ async def test_uvicorn_delivers_fragment_before_completion_and_releases_on_disco
 
     app = main.app
     previous_overrides = app.dependency_overrides.copy()
-    app.dependency_overrides[get_current_user] = lambda: {'id': 'tcp-user'}
+    app.dependency_overrides[get_current_account] = lambda: _account(
+        user_id=10
+    )
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
         gemini_api_key='key', gemini_timeout_seconds=5
     )
@@ -449,7 +480,9 @@ async def test_metrics_record_fallback_and_safe_failure(monkeypatch):
 
     app = main.app
     previous = app.dependency_overrides.copy()
-    app.dependency_overrides[get_current_user] = lambda: {'id': 'metric-user'}
+    app.dependency_overrides[get_current_account] = lambda: _account(
+        user_id=11
+    )
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
         gemini_api_key='', gemini_timeout_seconds=1
     )
@@ -496,39 +529,58 @@ async def test_metrics_record_fallback_and_safe_failure(monkeypatch):
         app.dependency_overrides = previous
 
 
-def test_real_visitor_cookie_can_stream_without_creating_trip(
-    monkeypatch, tmp_path
+@pytest.mark.asyncio
+async def test_real_visitor_cookie_can_stream_without_creating_trip(
+    monkeypatch, tmp_path, db_session_factory
 ):
-    from fastapi.testclient import TestClient
-
     from app import main
     from app.core.storage import TripStorage
-    from app.dependencies import get_storage
+    from app.dependencies import get_optional_storage, get_storage
 
     storage = TripStorage(tmp_path / 'trips.json')
     previous = main.app.dependency_overrides.copy()
+    main.app.dependency_overrides[get_session_factory] = lambda: (
+        db_session_factory
+    )
     main.app.dependency_overrides[get_storage] = lambda: storage
+    main.app.dependency_overrides[get_optional_storage] = lambda: storage
     main.app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
-        gemini_api_key='', gemini_timeout_seconds=1
+        gemini_api_key='',
+        gemini_timeout_seconds=1,
+        secret_key='test-secret-key-with-at-least-32-bytes',
+        algorithm='HS256',
+        access_token_expire_minutes=30,
+        google_client_id='',
+        session_cookie_secure=False,
+    )
+    monkeypatch.setattr(main.app.state, 'trip_storage', storage, raising=False)
+    monkeypatch.setattr(main.app.state, 'circuit_breakers', {}, raising=False)
+    monkeypatch.setattr(
+        main.app.state,
+        'stream_observer',
+        main.STREAM_METRICS,
+        raising=False,
     )
     try:
-        with TestClient(main.app) as client:
-            main.app.state.trip_storage = storage
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app),
+            base_url='http://test',
+        ) as client:
             assert (
-                client.post(
+                await client.post(
                     '/api/v1/roteiros/stream-guia', json={'destino': 'Recife'}
-                ).status_code
-                == 401
-            )
-            login = client.post('/api/v1/auth/visitor')
+                )
+            ).status_code == 401
+            login = await client.post('/api/v1/auth/visitor')
             assert login.status_code == 200
-            visitor_id = login.json()['usuario']['id']
-            result = client.post(
+            visitor_id = int(login.json()['usuario']['id'])
+            result = await client.post(
                 '/api/v1/roteiros/stream-guia', json={'destino': 'Recife'}
             )
             assert result.status_code == 200
             assert 'event: done' in result.text
-            assert storage.list_for_user(visitor_id) == []
+            visitor_key = storage_user_key(visitor_id, UserKind.visitante)
+            assert storage.list_for_user(visitor_key) == []
     finally:
         main.app.dependency_overrides = previous
 

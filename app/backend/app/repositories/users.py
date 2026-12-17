@@ -1,9 +1,11 @@
 """Consultas à tabela de usuários."""
 
-from sqlalchemy import select
+from datetime import datetime
+
+from sqlalchemy import CursorResult, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import User
+from app.models import User, UserKind
 
 
 class UserRepository:
@@ -32,6 +34,26 @@ class UserRepository:
             select(User).where(User.email == email)
         )
         return result.scalar_one_or_none()
+
+    async def get_by_google_sub(self, google_sub: str) -> User | None:
+        """Busca a conta Google pelo identificador imutável `google_sub`."""
+        result = await self._session.execute(
+            select(User).where(User.google_sub == google_sub)
+        )
+        return result.scalar_one_or_none()
+
+    async def delete_expired_visitors(self, now: datetime) -> int:
+        """Remove visitantes vencidos; suas viagens saem por cascata."""
+        result = await self._session.execute(
+            delete(User).where(
+                User.kind == UserKind.visitante,
+                User.expires_at.is_not(None),
+                User.expires_at <= now,
+            )
+        )
+        if isinstance(result, CursorResult):
+            return int(result.rowcount or 0)
+        return 0
 
     def add(self, user: User) -> None:
         """Marca o usuário novo para inserção."""

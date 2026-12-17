@@ -10,7 +10,7 @@ from app.dependencies import (
     CurrentAccount,
     UserServiceDep,
 )
-from app.models import User
+from app.models import User, UserKind
 from app.schemas.users import (
     MAX_USER_ID,
     AccountCreate,
@@ -105,6 +105,11 @@ async def update_user(
 ) -> User:
     """Troca nome, e-mail e senha da própria conta."""
     _ensure_own_account(account, user_id)
+    if account.user.kind is not UserKind.local:
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail='Apenas contas locais podem ser alteradas.',
+        )
     try:
         return await service.update(user_id, payload)
     except EmailAlreadyRegisteredError as exc:

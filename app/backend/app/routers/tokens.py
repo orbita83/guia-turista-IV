@@ -6,12 +6,12 @@ from typing import Annotated
 from fastapi import APIRouter, Form, HTTPException, Response
 
 from app.dependencies import (
-    ACCESS_TOKEN_COOKIE,
     UNAUTHORIZED_HEADERS,
     AuthServiceDep,
     CurrentAccount,
     SettingsDep,
 )
+from app.routers.cookies import set_access_token_cookie
 from app.schemas.users import TokenResponse
 from app.services.auth import (
     InvalidCredentialsError,
@@ -20,8 +20,6 @@ from app.services.auth import (
 )
 
 router = APIRouter(prefix='/api/v1/auth', tags=['autenticação'])
-
-COOKIE_PATH = '/api/v1'
 
 
 def _unauthorized(detail: str) -> HTTPException:
@@ -36,15 +34,7 @@ def _publish(
     issued: IssuedToken, response: Response, settings: SettingsDep
 ) -> TokenResponse:
     """Grava o cookie HttpOnly e devolve o corpo do token."""
-    response.set_cookie(
-        key=ACCESS_TOKEN_COOKIE,
-        value=issued.access_token,
-        max_age=issued.expires_in,
-        path=COOKIE_PATH,
-        httponly=True,
-        samesite='lax',
-        secure=settings.session_cookie_secure,
-    )
+    set_access_token_cookie(response, issued, settings)
     return TokenResponse(
         access_token=issued.access_token, expires_in=issued.expires_in
     )

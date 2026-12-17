@@ -15,9 +15,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from app.dependencies import CurrentUser, OptionalStorageDep, SettingsDep
+from app.models import UserKind
 from app.schemas.streaming import GuideStreamRequest
+from app.services.auth import AuthenticatedAccount
 from app.services.guide import stream_guide_with_diagnostics
-from app.services.sessions import session_timing
+from app.services.sessions import session_timing, storage_user_key
 
 router = APIRouter(prefix='/api/v1/roteiros', tags=['roteiros'])
 _locks_guard = asyncio.Lock()
@@ -56,28 +58,30 @@ def _resolve_user_trip_count(storage: Any | None, user_id: str) -> int | None:
 
 
 def _telemetry_data(
-    request: Request,
-    user: dict[str, Any],
+    account: AuthenticatedAccount,
     storage: Any | None,
     stage: str,
     started: float,
     request_id: str,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    started_at_iso, duration_ms = session_timing(request.session)
-    trip_count = _resolve_user_trip_count(storage, str(user.get('id', '')))
+    user = account.user
+    started_at_iso, duration_ms = session_timing(account.claims.auth_time)
+    trip_count = _resolve_user_trip_count(
+        storage, storage_user_key(user.id, user.kind)
+    )
     data: dict[str, Any] = {
         'stage': stage,
         'requestId': request_id,
         'serverTimestamp': time.time(),
         'elapsedStreamMs': round((perf_counter() - started) * 1000, 2),
         'session': {
-            'userId': str(user.get('id', '')),
-            'displayName': str(user.get('nome') or 'Viajante'),
-            'kind': user.get('tipo', 'visitante'),
-            'persistence': 'permanente'
-            if user.get('tipo') == 'google'
-            else 'temporaria',
+            'userId': str(user.id),
+            'displayName': user.name or 'Viajante',
+            'kind': user.kind.value,
+            'persistence': 'temporaria'
+            if user.kind is UserKind.visitante
+            else 'permanente',
             'sessionStartedAt': started_at_iso,
             'sessionDurationMs': duration_ms,
         },
@@ -100,7 +104,8 @@ async def stream_guide(
     started = perf_counter()
     request_id = _resolve_request_id(request)
     context = payload.model_dump(exclude_none=True)
-    key = f'{user["id"]}:{json.dumps(context, sort_keys=True, ensure_ascii=False).casefold()}'
+    storage_key = storage_user_key(user.user.id, user.user.kind)
+    key = f'{storage_key}:{json.dumps(context, sort_keys=True, ensure_ascii=False).casefold()}'
     async with _locks_guard:
         if key in _active_requests:
             _observe(request, 'conflict', started)
@@ -124,9 +129,7 @@ async def stream_guide(
         # 1. Telemetria inicial emitida imediatamente no canal de conexão
         yield _frame(
             'telemetry',
-            _telemetry_data(
-                request, user, storage, 'connected', started, request_id
-            ),
+            _telemetry_data(user, storage, 'connected', started, request_id),
         )
         try:
             while True:
@@ -168,7 +171,6 @@ async def stream_guide(
                     yield _frame(
                         'telemetry',
                         _telemetry_data(
-                            request,
                             user,
                             storage,
                             'streaming',
@@ -185,7 +187,6 @@ async def stream_guide(
                     yield _frame(
                         'telemetry',
                         _telemetry_data(
-                            request,
                             user,
                             storage,
                             'completed',

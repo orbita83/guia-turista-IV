@@ -32,10 +32,24 @@ def state_abbreviation(
     return normalized_state
 
 
+GOOGLE_TOKEN_ISSUERS = frozenset({
+    'accounts.google.com',
+    'https://accounts.google.com',
+})
+
+
+def _is_verified_email(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == 'true'
+    return False
+
+
 async def verify_google_token(
     client: httpx.AsyncClient, token: str, google_client_id: str
 ) -> dict[str, Any] | None:
-    """Valida credencial no endpoint tokeninfo e compara a audiência configurada."""
+    """Valida credencial no tokeninfo conferindo audiência, emissor e e-mail."""
     if not token or not isinstance(token, str) or not token.strip():
         return None
     try:
@@ -52,7 +66,9 @@ async def verify_google_token(
     if (
         not isinstance(payload, dict)
         or payload.get('aud') != google_client_id
-        or not payload.get('sub')
+        or payload.get('iss') not in GOOGLE_TOKEN_ISSUERS
+        or not _is_verified_email(payload.get('email_verified'))
+        or not str(payload.get('sub') or '').strip()
     ):
         return None
     result = dict(payload)

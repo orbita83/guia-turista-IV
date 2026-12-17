@@ -4,7 +4,7 @@ import sys
 from fastapi.testclient import TestClient
 
 from app.core.storage import TripStorage
-from app.dependencies import get_storage
+from app.dependencies import get_session_factory, get_storage
 from app.main import app
 
 
@@ -40,32 +40,43 @@ def test_persistent_transactions_do_not_lose_updates_across_processes(
 
 
 def test_history_and_deletion_remain_scoped_to_active_identity(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, db_session_factory
 ) -> None:
     from app.routers import auth
 
     storage = TripStorage(tmp_path / 'viagens.json')
-    storage.add_for_user(
-        'alice', {'id': 'trip-a', 'destino': 'Recife'}, {'tipo': 'google'}
-    )
-    storage.add_for_user(
-        'bob', {'id': 'trip-private', 'destino': 'Olinda'}, {'tipo': 'google'}
-    )
 
     async def verify(client, credential, *, google_client_id):
         return {'sub': credential, 'name': credential}
 
     monkeypatch.setattr(auth, 'verify_google_token', verify)
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_storage] = lambda: storage
     try:
         with TestClient(app) as client:
             app.state.trip_storage = storage
-            assert (
-                client.post(
-                    '/api/v1/auth/google', json={'credential': 'alice'}
-                ).status_code
-                == 200
+            bob_res = client.post(
+                '/api/v1/auth/google', json={'credential': 'bob'}
             )
+            assert bob_res.status_code == 200
+            bob_id = bob_res.json()['usuario']['id']
+            storage.add_for_user(
+                bob_id,
+                {'id': 'trip-private', 'destino': 'Olinda'},
+                {'tipo': 'google'},
+            )
+
+            alice_res = client.post(
+                '/api/v1/auth/google', json={'credential': 'alice'}
+            )
+            assert alice_res.status_code == 200
+            alice_id = alice_res.json()['usuario']['id']
+            storage.add_for_user(
+                alice_id,
+                {'id': 'trip-a', 'destino': 'Recife'},
+                {'tipo': 'google'},
+            )
+
             history = client.get('/api/v1/roteiros/minhas-viagens')
             assert history.status_code == 200
             assert len(history.json()['viagens']) == 1
@@ -80,7 +91,7 @@ def test_history_and_deletion_remain_scoped_to_active_identity(
                 client.delete('/api/v1/roteiros/trip-private').status_code
                 == 204
             )
-            assert storage.list_for_user('bob') == [
+            assert storage.list_for_user(bob_id) == [
                 {'id': 'trip-private', 'destino': 'Olinda'}
             ]
             assert (
