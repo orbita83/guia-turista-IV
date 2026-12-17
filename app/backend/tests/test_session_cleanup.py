@@ -1,51 +1,39 @@
-import logging
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
 from freezegun import freeze_time
 
-from app.core.storage import TripStorage
-from app.dependencies import get_session_factory, get_storage
+from app.dependencies import get_session_factory
 from app.main import app
+from tests.conftest import seed_trip, stored_trips
 
 
-def test_logout_clears_session_even_when_visitor_storage_cleanup_fails(
-    tmp_path, monkeypatch, caplog, db_session_factory
+def test_logout_de_visitante_apaga_as_viagens_dele_do_banco(
+    db_session_factory,
 ) -> None:
-    storage = TripStorage(tmp_path / 'trips.json')
     app.dependency_overrides[get_session_factory] = lambda: db_session_factory
-    app.dependency_overrides[get_storage] = lambda: storage
     try:
         with TestClient(app) as client:
-            app.state.trip_storage = storage
-            assert client.post('/api/v1/auth/visitor').status_code == 200
+            visitor = client.post('/api/v1/auth/visitor')
+            assert visitor.status_code == 200
+            visitor_id = visitor.json()['usuario']['id']
+            seed_trip(db_session_factory, visitor_id, {'destino': 'Olinda'})
 
-            def fail_cleanup(user_id: str) -> None:
-                raise OSError('detalhe interno sensivel')
-
-            monkeypatch.setattr(storage, 'forget_visitor', fail_cleanup)
-            with caplog.at_level(logging.WARNING):
-                logout = client.post('/api/v1/auth/logout')
+            logout = client.post('/api/v1/auth/logout')
 
             assert logout.status_code == 204
-            assert 'detalhe interno' not in logout.text
-            assert 'OSError' in caplog.text
+            assert stored_trips(db_session_factory, visitor_id) == []
             response = client.get('/api/v1/roteiros/minhas-viagens')
             assert response.status_code == 401
     finally:
         app.dependency_overrides.clear()
 
 
-def test_expired_visitor_session_is_rejected(
-    tmp_path, db_session_factory
-) -> None:
-    storage = TripStorage(tmp_path / 'trips.json')
+def test_expired_visitor_session_is_rejected(db_session_factory) -> None:
     app.dependency_overrides[get_session_factory] = lambda: db_session_factory
-    app.dependency_overrides[get_storage] = lambda: storage
     try:
         with freeze_time('2026-12-16T12:00:00+00:00') as frozen:
             with TestClient(app) as client:
-                app.state.trip_storage = storage
                 assert client.post('/api/v1/auth/visitor').status_code == 200
                 frozen.tick(timedelta(hours=2, seconds=1))
 

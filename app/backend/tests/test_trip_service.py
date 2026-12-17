@@ -1,7 +1,6 @@
 """Testes de TripService e persistência em segundo plano no PostgreSQL."""
 
 import logging
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -9,15 +8,13 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.storage import TripStorage
 from app.repositories import TripRepository
+from app.services.atrativos import enriquecer_viagem_legada
 from app.services.trip_service import (
     TripService,
     UnknownAttractionError,
     persist_trip_in_background,
 )
-from app.services.trips import list_trips as legacy_list_trips
-from app.services.trips import set_attraction_visit as legacy_set_visit
 from tests.factories import UserFactory
 
 
@@ -43,8 +40,8 @@ def _sample_trip_payload(trip_id: str) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_json_publicado_e_identico_ao_trip_storage(
-    db_session: AsyncSession, tmp_path: Path
+async def test_json_publicado_mantem_o_formato_legado_do_historico(
+    db_session: AsyncSession,
 ) -> None:
     user = UserFactory.build(google=True)
     db_session.add(user)
@@ -53,31 +50,28 @@ async def test_json_publicado_e_identico_ao_trip_storage(
     trip_id = str(uuid4())
     payload = _sample_trip_payload(trip_id)
 
-    storage = TripStorage(tmp_path / 'viagens.json')
-    storage.add_for_user(str(user.id), payload, {'tipo': 'google'})
-
     service = TripService(db_session, TripRepository(db_session))
     await service.create_trip(user.id, payload)
 
-    assert await service.list_trips(user.id) == legacy_list_trips(
-        storage, str(user.id)
-    )
+    assert await service.list_trips(user.id) == [
+        enriquecer_viagem_legada(payload)
+    ]
 
-    legacy_visited = legacy_set_visit(
-        storage, str(user.id), trip_id, 'pelourinho', visited=True
-    )
     pg_visited = await service.mark_attraction_visited(
         user.id, UUID(trip_id), 'pelourinho'
     )
-    assert pg_visited == legacy_visited == ['pelourinho']
-    assert await service.list_trips(user.id) == legacy_list_trips(
-        storage, str(user.id)
-    )
+    assert pg_visited == ['pelourinho']
+    assert await service.list_trips(user.id) == [
+        enriquecer_viagem_legada({
+            **payload,
+            'atrativos_visitados_ids': ['pelourinho'],
+        })
+    ]
 
 
 @pytest.mark.asyncio
 async def test_export_user_data_mantem_paridade_com_minhas_viagens_json(
-    db_session: AsyncSession, tmp_path: Path
+    db_session: AsyncSession,
 ) -> None:
     user = UserFactory.build(google=True)
     db_session.add(user)
@@ -92,15 +86,26 @@ async def test_export_user_data_mantem_paridade_com_minhas_viagens_json(
     }
     payload = _sample_trip_payload(str(uuid4()))
 
-    storage = TripStorage(tmp_path / 'viagens.json')
-    storage.add_for_user(str(user.id), payload, profile)
-    expected = storage.data_for_user(str(user.id), profile)
+    expected = {
+        'versao_schema': '1.0',
+        'descricao': (
+            'Base consolidada de roteiros turísticos e telemetria por usuário'
+        ),
+        'total_usuarios': 1,
+        'total_roteiros': 1,
+        'provedores': {
+            'geocoding': 'Open-Meteo Geocoding API',
+            'previsao_tempo': 'Open-Meteo Forecast API',
+            'roteamento': 'OSRM Routing Engine',
+            'inteligencia_artificial': 'Google Gemini (gemini-3.6-flash)',
+        },
+        'usuarios': {str(user.id): {'perfil': profile, 'roteiros': [payload]}},
+    }
 
     service = TripService(db_session, TripRepository(db_session))
     await service.create_trip(user.id, payload)
     actual = await service.export_user_data(user)
 
-    expected.pop('atualizado_em')
     actual.pop('atualizado_em')
     assert actual == expected
 

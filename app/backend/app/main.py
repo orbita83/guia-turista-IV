@@ -22,7 +22,6 @@ from prometheus_client import (
 )
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -30,8 +29,7 @@ from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
 from app.core.database import create_engine, create_session_factory
 from app.core.operational import operational_snapshot
-from app.core.storage import TripStorage
-from app.dependencies import CurrentUser, SessionFactoryDep
+from app.dependencies import CurrentUser, SessionFactoryDep, TripServiceDep
 from app.routers import auth, streaming, tokens, trips, users
 
 REQUEST_ID_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,64}')
@@ -109,8 +107,6 @@ def build_circuit_breakers() -> dict[str, CircuitBreaker]:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
-    settings.migrate_legacy_trips_file()
-
     limits = httpx.Limits(
         max_keepalive_connections=5,
         max_connections=10,
@@ -125,7 +121,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         # O try começa logo após criar o client e a engine: se algo abaixo
         # falhar, o pool de conexões HTTP e o banco ainda são encerrados.
-        app.state.trip_storage = TripStorage(settings.trips_file)
         app.state.started_at = monotonic()
         app.state.circuit_breakers = build_circuit_breakers()
         app.state.stream_observer = STREAM_METRICS
@@ -243,12 +238,10 @@ async def readyz(
 ) -> JSONResponse:
     """Prontidão local: recursos inicializados e conexão com o PostgreSQL."""
     client = getattr(request.app.state, 'http_client', None)
-    storage = getattr(request.app.state, 'trip_storage', None)
     breakers = getattr(request.app.state, 'circuit_breakers', None)
     if (
         client is None
         or client.is_closed
-        or storage is None
         or not isinstance(breakers, dict)
         or session_factory is None
     ):
@@ -271,14 +264,14 @@ async def readyz(
 async def operational_telemetry(
     request: Request,
     _user: CurrentUser,
+    trips: TripServiceDep,
 ) -> dict[str, Any]:
     """Métricas operacionais: uptime deste processo e roteiros persistidos globalmente.
 
-    Roteiros voláteis de visitantes não entram no contador.
+    Roteiros de visitantes não entram no contador.
     """
-    return await run_in_threadpool(
-        operational_snapshot,
-        request.app.state.trip_storage,
+    return operational_snapshot(
+        await trips.count_persisted(),
         request.app.state.started_at,
         active_http_requests=_current_active_http_requests(),
     )

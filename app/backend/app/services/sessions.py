@@ -2,8 +2,6 @@
 
 from datetime import UTC, datetime
 
-from app.models import UserKind
-
 VISITOR_TTL_SECONDS = 2 * 60 * 60
 
 
@@ -37,10 +35,3 @@ def visitor_remaining_ms(
         else expires_at.replace(tzinfo=UTC)
     )
     return max(0.0, round((target - current).total_seconds() * 1000, 2))
-
-
-def storage_user_key(user_id: int, kind: UserKind | str) -> str:
-    """Monta a chave temporária do usuário para o TripStorage legado."""
-    if kind == UserKind.visitante:
-        return f'visitante_{user_id}'
-    return str(user_id)

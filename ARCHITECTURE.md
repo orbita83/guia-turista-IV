@@ -10,14 +10,14 @@ FastAPI em Python 3.14, sem banco de dados.
 | --- | --- |
 | `app/main.py` | Criação da aplicação, `lifespan`, CORS, sessão, métricas, probes |
 | `app/core/config.py` | `Settings`, leitura do `.env` da raiz |
-| `app/dependencies.py` | Composição e apelidos `Annotated`: cliente HTTP, configuração, storage, circuit breakers, sessão do banco e usuário atual |
-| `app/core/storage.py` | `TripStorage`: contas em `viagens.json`, visitantes e sessões em memória |
+| `app/dependencies.py` | Composição e apelidos `Annotated`: cliente HTTP, configuração, circuit breakers, sessão do banco, `TripService` e usuário atual |
 | `app/core/circuit_breaker.py` | Disjuntores `weather` e `guide` |
 | `app/core/operational.py`, `stream_metrics.py` | Indicadores operacionais e métricas SSE |
 | `app/routers/auth.py` | Google, visitante, restauração, sessão e logout, com cookie |
 | `app/routers/trips.py` | Planejar, listar, excluir, marcar visita, exportar GPX |
 | `app/routers/streaming.py` | SSE do guia |
-| `app/services/trips.py` | Pipeline de planejamento e marcação de visitas |
+| `app/services/trips.py` | Pipeline de planejamento |
+| `app/services/trip_service.py` | Viagens no PostgreSQL, visitas e gravação em segundo plano |
 | `app/services/sessions.py` | Tempo de sessão e validade do visitante |
 | `app/services/integrations.py` | Google, geocodificação, clima e rota |
 | `app/services/guide.py` | Gemini, validação e contingência |
@@ -270,7 +270,7 @@ Verificado em cópia do projeto: os 422 testes passam em Python 3.14 com as depe
 
 - Adicionar o serviço `banco` ao `compose.yaml`, os models, o Alembic e os repositories.
 - Migrar as viagens depois que os três tipos de conta existirem em `users` (fase 4).
-- Remover `TripStorage`, `filelock` e `viagens.json`.
+- ~~Remover `TripStorage`, `filelock` e `viagens.json`~~ (feito na #30).
 - Fazer `/readyz` verificar a conexão com o banco.
 
 **Pronto quando:** os testes de histórico passam no PostgreSQL e a viagem sobrevive ao reinício da API.

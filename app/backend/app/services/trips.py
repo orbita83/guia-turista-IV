@@ -12,13 +12,11 @@ from typing import Any, TypeVar
 import httpx
 
 from app.core.circuit_breaker import CircuitBreaker
-from app.core.storage import TripStorage
 from app.schemas.roteiros import AjusteRelevo
 from app.services.altimetria_service import obter_perfil_topografico
 from app.services.atrativos import (
     atrativos_por_destino,
     atrativos_por_uf,
-    enriquecer_viagem_legada,
 )
 from app.services.atrativos_osm import buscar_atrativos_osm
 from app.services.custos_service import calcular_custos_viagem
@@ -34,10 +32,6 @@ from app.services.integrations import (
     weather_result_is_failure,
 )
 from app.services.postos_service import projetar_paradas_rota
-
-
-class UnknownAttractionError(ValueError):
-    """Atrativo não pertence à lista persistida da viagem."""
 
 
 class InvalidTripInput(ValueError):
@@ -92,22 +86,18 @@ def sanitize_input(text: str, max_length: int = 80) -> str:
 
 async def plan_trip(
     form: dict[str, Any],
-    user: dict[str, Any],
     *,
     client: httpx.AsyncClient,
-    storage: TripStorage,
     states: dict[str, str],
     gemini_api_key: str,
     gemini_timeout_seconds: float,
     circuit_breakers: dict[str, CircuitBreaker],
     open_elevation_api_key: str = '',
     overpass_url: str = 'https://overpass-api.de/api/interpreter',
-    persist: bool = True,
 ) -> dict[str, Any]:
-    """Planeja a viagem; permite ao router adiar a persistência para BackgroundTasks."""
+    """Planeja a viagem sem gravá-la; o router persiste em segundo plano."""
     planning_started_at = perf_counter()
     local_timer = _LocalProcessingTimer()
-    user_id = str(user['id'])
     origin_city = (
         sanitize_input(form.get('origem_cidade', ''))
         or form.get('origem_cidade', '')
@@ -497,70 +487,4 @@ async def plan_trip(
     if any(key in form for key in ('duracao_dias', 'perfis', 'propulsao')):
         trip['parametros'] = form.copy()
     stage_durations['processamento_interno_ms'] = local_timer.finish_ms()
-    if persist:
-        await asyncio.to_thread(storage.add_for_user, user_id, trip, user)
     return trip
-
-
-def persist_trip(
-    storage: TripStorage,
-    user_id: str,
-    trip: dict[str, Any],
-    user: dict[str, Any],
-) -> None:
-    """Tarefa síncrona executada pelo threadpool de BackgroundTasks do Starlette."""
-    storage.add_for_user(user_id, trip, user)
-
-
-def list_trips(storage: TripStorage, user_id: str) -> list[dict[str, Any]]:
-    return [
-        enriquecer_viagem_legada(trip)
-        for trip in storage.list_for_user(user_id)
-    ]
-
-
-def delete_trip(storage: TripStorage, user_id: str, trip_id: str) -> bool:
-    return storage.delete_for_user(user_id, trip_id)
-
-
-def _toggle_attraction_visit(
-    trip: dict[str, Any], attraction_id: str, visited: bool
-) -> list[str]:
-    attractions = enriquecer_viagem_legada(trip).get('atrativos')
-    if not isinstance(attractions, list) or not any(
-        isinstance(item, dict) and item.get('id') == attraction_id
-        for item in attractions
-    ):
-        raise UnknownAttractionError('Atrativo não pertence ao roteiro.')
-
-    ids = trip.get('atrativos_visitados_ids')
-    visited_ids = (
-        list(dict.fromkeys(item for item in ids if isinstance(item, str)))
-        if isinstance(ids, list)
-        else []
-    )
-    if visited:
-        if attraction_id not in visited_ids:
-            visited_ids.append(attraction_id)
-    else:
-        visited_ids = [item for item in visited_ids if item != attraction_id]
-    trip['atrativos_visitados_ids'] = visited_ids
-    return visited_ids
-
-
-def set_attraction_visit(
-    storage: TripStorage,
-    user_id: str,
-    trip_id: str,
-    attraction_id: str,
-    visited: bool,
-) -> list[str] | None:
-    """Marca ou desmarca um atrativo somente na viagem do usuário ativo.
-
-    Devolve os ids visitados, ou `None` se a viagem não for do usuário.
-    """
-    return storage.update_trip(
-        user_id,
-        trip_id,
-        lambda trip: _toggle_attraction_visit(trip, attraction_id, visited),
-    )

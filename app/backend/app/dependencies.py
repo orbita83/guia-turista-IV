@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from http import HTTPStatus
-from typing import Annotated, Any
+from typing import Annotated
 
 import httpx
 from fastapi import Depends, HTTPException, Request
@@ -12,8 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import Settings, get_settings
 from app.core.security import InvalidAccessTokenError
+from app.repositories.trip import TripRepository
 from app.repositories.users import UserRepository
 from app.services.auth import AuthenticatedAccount, AuthService
+from app.services.trip_service import TripService
 from app.services.users import UserService
 
 ACCESS_TOKEN_COOKIE = 'guia_access_token'
@@ -45,21 +47,6 @@ def get_session_factory(
     return getattr(request.app.state, 'session_factory', None)
 
 
-def get_storage(request: Request) -> Any:
-    storage = getattr(request.app.state, 'trip_storage', None)
-    if storage is None:
-        raise HTTPException(
-            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
-            detail='Armazenamento indisponível.',
-        )
-    return storage
-
-
-def get_optional_storage(request: Request) -> Any | None:
-    """Storage para dados acessórios, como a telemetria do stream."""
-    return getattr(request.app.state, 'trip_storage', None)
-
-
 def get_circuit_breakers(request: Request) -> dict[str, CircuitBreaker]:
     breakers = getattr(request.app.state, 'circuit_breakers', None)
     if not isinstance(breakers, dict) or any(
@@ -78,8 +65,6 @@ type SettingsDep = Annotated[Settings, Depends(get_settings)]
 type CircuitBreakersDep = Annotated[
     dict[str, CircuitBreaker], Depends(get_circuit_breakers)
 ]
-type StorageDep = Annotated[Any, Depends(get_storage)]
-type OptionalStorageDep = Annotated[Any | None, Depends(get_optional_storage)]
 type SessionFactoryDep = Annotated[
     async_sessionmaker[AsyncSession] | None, Depends(get_session_factory)
 ]
@@ -125,7 +110,12 @@ def get_auth_service(
     return AuthService(session, users, settings)
 
 
+def get_trip_service(session: DbSessionDep) -> TripService:
+    return TripService(session, TripRepository(session))
+
+
 type UserServiceDep = Annotated[UserService, Depends(get_user_service)]
+type TripServiceDep = Annotated[TripService, Depends(get_trip_service)]
 type AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 

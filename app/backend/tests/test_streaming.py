@@ -16,7 +16,7 @@ from app.models import User, UserKind
 from app.routers import streaming
 from app.services import guide
 from app.services.auth import AuthenticatedAccount
-from app.services.sessions import storage_user_key
+from tests.conftest import OpenSessionCounter
 
 
 def _account(
@@ -240,7 +240,6 @@ async def test_stream_authentication_validation_and_no_trip_write(monkeypatch):
     assert result.headers['x-accel-buffering'] == 'no'
     assert 'event: replace\n' in result.text
     assert 'event: done\n' in result.text
-    assert not hasattr(app.state, 'trip_storage')
 
 
 @pytest.mark.asyncio
@@ -327,7 +326,7 @@ async def test_terminal_failure_is_safe_error_event_and_releases_lock(
     'finish', [True, False], ids=['complete', 'disconnect']
 )
 async def test_uvicorn_delivers_fragment_before_completion_and_releases_on_disconnect(
-    monkeypatch, finish
+    monkeypatch, finish, db_session_factory
 ):
     """TCP real: nenhum ASGITransport/TestClient pode provar entrega progressiva."""
     import socket
@@ -362,6 +361,7 @@ async def test_uvicorn_delivers_fragment_before_completion_and_releases_on_disco
     app.dependency_overrides[get_current_account] = lambda: _account(
         user_id=10
     )
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
         gemini_api_key='key', gemini_timeout_seconds=5
     )
@@ -475,7 +475,9 @@ def metric_values(text):
 
 
 @pytest.mark.asyncio
-async def test_metrics_record_fallback_and_safe_failure(monkeypatch):
+async def test_metrics_record_fallback_and_safe_failure(
+    monkeypatch, db_session_factory
+):
     from app import main
 
     app = main.app
@@ -483,6 +485,7 @@ async def test_metrics_record_fallback_and_safe_failure(monkeypatch):
     app.dependency_overrides[get_current_account] = lambda: _account(
         user_id=11
     )
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
         gemini_api_key='', gemini_timeout_seconds=1
     )
@@ -531,19 +534,26 @@ async def test_metrics_record_fallback_and_safe_failure(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_real_visitor_cookie_can_stream_without_creating_trip(
-    monkeypatch, tmp_path, db_session_factory
+    monkeypatch, db_session_factory
 ):
     from app import main
-    from app.core.storage import TripStorage
-    from app.dependencies import get_optional_storage, get_storage
+    from app.repositories import TripRepository
+    from app.services.trip_service import TripService
 
-    storage = TripStorage(tmp_path / 'trips.json')
-    previous = main.app.dependency_overrides.copy()
-    main.app.dependency_overrides[get_session_factory] = lambda: (
-        db_session_factory
+    sessions = OpenSessionCounter(db_session_factory)
+    open_during_stream: list[int] = []
+
+    async def fake_stream(*args, **kwargs):
+        open_during_stream.append(sessions.open_sessions)
+        yield 'chunk', {'chunk': 'Guia', 'done': False}
+        open_during_stream.append(sessions.open_sessions)
+        yield 'done', {'chunk': '', 'done': True, 'text': 'Guia'}
+
+    monkeypatch.setattr(
+        streaming, 'stream_guide_with_diagnostics', fake_stream
     )
-    main.app.dependency_overrides[get_storage] = lambda: storage
-    main.app.dependency_overrides[get_optional_storage] = lambda: storage
+    previous = main.app.dependency_overrides.copy()
+    main.app.dependency_overrides[get_session_factory] = lambda: sessions
     main.app.dependency_overrides[get_settings] = lambda: SimpleNamespace(
         gemini_api_key='',
         gemini_timeout_seconds=1,
@@ -553,7 +563,6 @@ async def test_real_visitor_cookie_can_stream_without_creating_trip(
         google_client_id='',
         session_cookie_secure=False,
     )
-    monkeypatch.setattr(main.app.state, 'trip_storage', storage, raising=False)
     monkeypatch.setattr(main.app.state, 'circuit_breakers', {}, raising=False)
     monkeypatch.setattr(
         main.app.state,
@@ -574,13 +583,34 @@ async def test_real_visitor_cookie_can_stream_without_creating_trip(
             login = await client.post('/api/v1/auth/visitor')
             assert login.status_code == 200
             visitor_id = int(login.json()['usuario']['id'])
+            async with db_session_factory() as session:
+                await TripService(
+                    session, TripRepository(session)
+                ).create_trip(
+                    visitor_id, {'origem': 'Recife', 'destino': 'Olinda'}
+                )
+
             result = await client.post(
                 '/api/v1/roteiros/stream-guia', json={'destino': 'Recife'}
             )
-            assert result.status_code == 200
-            assert 'event: done' in result.text
-            visitor_key = storage_user_key(visitor_id, UserKind.visitante)
-            assert storage.list_for_user(visitor_key) == []
+
+        assert result.status_code == 200
+        assert 'event: done' in result.text
+        telemetry = [
+            json.loads(block.split('data: ', 1)[1])
+            for block in result.text.split('\n\n')
+            if block.startswith('event: telemetry')
+        ]
+        assert [item['session']['userTripCount'] for item in telemetry] == [
+            1,
+            1,
+            1,
+        ]
+        assert open_during_stream == [0, 0]
+        async with db_session_factory() as session:
+            assert (
+                await TripRepository(session).count_for_user(visitor_id) == 1
+            )
     finally:
         main.app.dependency_overrides = previous
 
