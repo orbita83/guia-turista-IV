@@ -219,3 +219,39 @@ class TripCreateResponse(BaseModel):
 
 class TripListResponse(BaseModel):
     viagens: list[ViagemLegada]
+
+
+class TripExportResponse(BaseModel):
+    """Exportação da base legada restrita ao usuário ativo, sem perda de campos."""
+
+    model_config = ConfigDict(extra='allow')
+
+    versao_schema: str | None = None
+    descricao: str | None = None
+    atualizado_em: str | None = None
+    total_usuarios: int
+    total_roteiros: int
+    provedores: dict[str, Any] | None = None
+    usuarios: dict[str, Any]
+
+
+class AttractionVisitUpdate(BaseModel):
+    atrativo_id: str = Field(min_length=1, max_length=200)
+    visitado: bool
+
+    @field_validator('atrativo_id')
+    @classmethod
+    def normalize_attraction_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError('atrativo_id não pode ser vazio.')
+        return normalized
+
+
+class AttractionVisitResponse(BaseModel):
+    """Estado da marcação de visita depois da atualização."""
+
+    roteiro_id: str
+    atrativo_id: str
+    visitado: bool
+    atrativos_visitados_ids: list[str]

@@ -15,7 +15,13 @@ from app.services.integrations import (
     state_abbreviation,
     verify_google_token,
 )
-from app.services.trips import InvalidTripInput, plan_trip, sanitize_input
+from app.services.trips import (
+    InvalidTripInput,
+    UnknownAttractionError,
+    plan_trip,
+    sanitize_input,
+    set_attraction_visit,
+)
 
 STATES = {'PE': 'Pernambuco', 'PI': 'Piauí', 'BA': 'Bahia'}
 
@@ -429,19 +435,19 @@ def test_storage_updates_visits_atomically_without_cross_user_access(
         'google-2', other_trip, {'id': 'google-2', 'tipo': 'google'}
     )
 
-    assert storage.update_attraction_visit(
-        'google-1', 'trip-1', 'poi-1', True
+    assert set_attraction_visit(
+        storage, 'google-1', 'trip-1', 'poi-1', True
     ) == ['poi-1']
-    assert storage.update_attraction_visit(
-        'google-1', 'trip-1', 'poi-1', True
+    assert set_attraction_visit(
+        storage, 'google-1', 'trip-1', 'poi-1', True
     ) == ['poi-1']
     assert (
-        storage.update_attraction_visit('google-1', 'trip-1', 'poi-1', False)
+        set_attraction_visit(storage, 'google-1', 'trip-1', 'poi-1', False)
         == []
     )
     assert (
-        storage.update_attraction_visit(
-            'google-1', 'private-trip', 'poi-2', True
+        set_attraction_visit(
+            storage, 'google-1', 'private-trip', 'poi-2', True
         )
         is None
     )
@@ -460,8 +466,8 @@ def test_storage_updates_visits_atomically_without_cross_user_access(
         {'id': 'visitor-trip', 'atrativos': [{'id': 'poi-visitor'}]},
         {'tipo': 'visitante'},
     )
-    assert storage.update_attraction_visit(
-        'visitante_1', 'visitor-trip', 'poi-visitor', True
+    assert set_attraction_visit(
+        storage, 'visitante_1', 'visitor-trip', 'poi-visitor', True
     ) == ['poi-visitor']
     assert storage.list_for_user('visitante_1')[0][
         'atrativos_visitados_ids'
@@ -1073,3 +1079,31 @@ async def test_mocked_pipeline_runs_independent_stages_concurrently(
     assert peak == {'geocode': 2, 'providers': 2}
     assert trip['origem'] == 'Recife - PE'
     assert trip['destino'] == 'Salvador - BA'
+
+
+def test_marcar_atrativo_de_fora_do_roteiro_levanta_erro_e_nao_grava(
+    tmp_path,
+) -> None:
+    storage_path = tmp_path / 'viagens.json'
+    storage = TripStorage(storage_path)
+    trip = {'id': 'trip-1', 'atrativos': [{'id': 'poi-1'}]}
+    storage.add_for_user(
+        'google-1', trip, {'id': 'google-1', 'tipo': 'google'}
+    )
+
+    with pytest.raises(UnknownAttractionError):
+        set_attraction_visit(storage, 'google-1', 'trip-1', 'poi-x', True)
+
+    assert TripStorage(storage_path).list_for_user('google-1') == [trip]
+
+
+def test_atualizar_viagem_inexistente_devolve_none_sem_aplicar_mudanca(
+    tmp_path,
+) -> None:
+    storage = TripStorage(tmp_path / 'viagens.json')
+    calls: list[dict[str, Any]] = []
+
+    result = storage.update_trip('google-1', 'trip-1', calls.append)
+
+    assert result is None
+    assert calls == []

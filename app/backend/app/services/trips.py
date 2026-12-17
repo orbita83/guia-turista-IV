@@ -36,6 +36,10 @@ from app.services.integrations import (
 from app.services.postos_service import projetar_paradas_rota
 
 
+class UnknownAttractionError(ValueError):
+    """Atrativo não pertence à lista persistida da viagem."""
+
+
 class InvalidTripInput(ValueError):
     """Entrada obrigatória para o planejamento não informada."""
 
@@ -389,7 +393,7 @@ async def plan_trip(
                         relief_adjustment = AjusteRelevo(
                             variacao_consumo_percent=Decimal(str(raw_percent)),
                             metodo='estimativa do perfil topografico',
-                            fonte='Open-Elevation; modelo estimativo do servico de altimetria',
+                            fonte='Open-Elevation ou Open-Meteo; modelo estimativo do servico de altimetria',
                             limitacoes='Estimativa de consumo por relevo, nao medicao do veiculo.',
                         )
             result = await asyncio.to_thread(
@@ -517,3 +521,46 @@ def list_trips(storage: TripStorage, user_id: str) -> list[dict[str, Any]]:
 
 def delete_trip(storage: TripStorage, user_id: str, trip_id: str) -> bool:
     return storage.delete_for_user(user_id, trip_id)
+
+
+def _toggle_attraction_visit(
+    trip: dict[str, Any], attraction_id: str, visited: bool
+) -> list[str]:
+    attractions = enriquecer_viagem_legada(trip).get('atrativos')
+    if not isinstance(attractions, list) or not any(
+        isinstance(item, dict) and item.get('id') == attraction_id
+        for item in attractions
+    ):
+        raise UnknownAttractionError('Atrativo não pertence ao roteiro.')
+
+    ids = trip.get('atrativos_visitados_ids')
+    visited_ids = (
+        list(dict.fromkeys(item for item in ids if isinstance(item, str)))
+        if isinstance(ids, list)
+        else []
+    )
+    if visited:
+        if attraction_id not in visited_ids:
+            visited_ids.append(attraction_id)
+    else:
+        visited_ids = [item for item in visited_ids if item != attraction_id]
+    trip['atrativos_visitados_ids'] = visited_ids
+    return visited_ids
+
+
+def set_attraction_visit(
+    storage: TripStorage,
+    user_id: str,
+    trip_id: str,
+    attraction_id: str,
+    visited: bool,
+) -> list[str] | None:
+    """Marca ou desmarca um atrativo somente na viagem do usuário ativo.
+
+    Devolve os ids visitados, ou `None` se a viagem não for do usuário.
+    """
+    return storage.update_trip(
+        user_id,
+        trip_id,
+        lambda trip: _toggle_attraction_visit(trip, attraction_id, visited),
+    )

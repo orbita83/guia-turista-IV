@@ -35,6 +35,9 @@ from app.services.altimetria_service import (
 # ---------------------------------------------------------------------------
 
 
+HOST_RESERVA = 'api.open-meteo.com'
+
+
 def mock_open_elevation_transport(
     status_code: int = 200,
     elevacoes: list[float] | None = None,
@@ -42,9 +45,11 @@ def mock_open_elevation_transport(
     raw_text: str | None = None,
     raise_exception: Exception | None = None,
 ):
-    """Cria um MockTransport do httpx simulando a API do Open-Elevation."""
+    """Simula o Open-Elevation; a reserva Open-Meteo responde 503 por padrão."""
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == HOST_RESERVA:
+            return httpx.Response(503)
         if raise_exception:
             raise raise_exception
 
@@ -429,6 +434,9 @@ def test_cota_excedida_retorna_estado_seguro_sem_pontos():
     """HTTP 429 não expõe o corpo do provedor nem fabrica topografia."""
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == HOST_RESERVA:
+            assert 'X-API-Key' not in request.headers
+            return httpx.Response(503)
         assert request.headers['X-API-Key'] == 'chave-de-teste'
         return httpx.Response(
             429, text='{"code":"quota_exceeded","secret":"nao-expor"}'
@@ -630,6 +638,98 @@ def test_matematica_politica_de_filtragem_de_ruido():
     )
     assert ind_sem_filtro['ganho_elevacao_m'] == 2.0
     assert ind_sem_filtro['perda_elevacao_m'] == 1.0
+
+
+@pytest.mark.parametrize('trechos', [10, 50, 200])
+def test_penalidade_de_relevo_nao_depende_da_distancia(trechos: int):
+    """O mesmo relevo (12,5 m de subida por km) gera a mesma penalidade."""
+    distancias = [indice * 4000.0 for indice in range(trechos + 1)]
+    elevacoes = [100.0 * (indice % 2) for indice in range(trechos + 1)]
+
+    indicadores = calcular_indicadores_topograficos(
+        [(-8.0, -35.0)] * (trechos + 1), distancias, elevacoes
+    )
+
+    assert indicadores[
+        'dados_consumo'
+    ].penalizacao_consumo_estimada_percent == pytest.approx(5.62, abs=0.01)
+
+
+def test_penalidade_de_relevo_com_distancia_zero():
+    indicadores = calcular_indicadores_topograficos(
+        [(-8.0, -35.0)] * 2, [0.0, 0.0], [10.0, 50.0]
+    )
+
+    assert (
+        indicadores['dados_consumo'].penalizacao_consumo_estimada_percent
+        == 0.0
+    )
+
+
+# ---------------------------------------------------------------------------
+# Reserva Open-Meteo
+# ---------------------------------------------------------------------------
+
+
+def _perfil_com_reserva(
+    reserva: httpx.Response, **falha: Any
+) -> PerfilTopografico:
+    open_elevation = mock_open_elevation_transport(**falha)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == HOST_RESERVA:
+            return reserva
+        return open_elevation.handle_request(request)
+
+    async def run() -> PerfilTopografico:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            return await obter_perfil_topografico(
+                [(-8.0, -35.0), (-8.1, -35.1)], client=client
+            )
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'falha',
+    [
+        {'status_code': 503, 'raw_text': ''},
+        {'status_code': 429, 'raw_text': ''},
+        {'raise_exception': httpx.ReadTimeout('timeout')},
+        {'raw_json': {'results': []}},
+    ],
+)
+def test_reserva_assume_quando_open_elevation_falha(falha: dict[str, Any]):
+    reserva = httpx.Response(200, json={'elevation': [10.0, 60.0]})
+
+    perfil = _perfil_com_reserva(reserva, **falha)
+
+    assert perfil.sucesso is True
+    assert perfil.status == StatusAltimetria.SUCESSO
+    assert [ponto.elevacao_m for ponto in perfil.pontos] == [10.0, 60.0]
+    assert 'Open-Meteo' in (perfil.mensagem or '')
+
+
+@pytest.mark.parametrize(
+    'reserva',
+    [
+        httpx.Response(503),
+        httpx.Response(200, text='<html>erro</html>'),
+        httpx.Response(200, json=[10.0, 60.0]),
+        httpx.Response(200, json={'elevation': [10.0]}),
+        httpx.Response(200, json={'elevation': [10.0, None]}),
+        httpx.Response(200, text='{"elevation": [10.0, NaN]}'),
+    ],
+)
+def test_reserva_invalida_mantem_a_falha_original(reserva: httpx.Response):
+    perfil = _perfil_com_reserva(reserva, status_code=503, raw_text='')
+
+    assert perfil.sucesso is False
+    assert perfil.status == StatusAltimetria.ERRO_PROVEDOR
+    assert '503' in (perfil.mensagem or '')
+    assert perfil.pontos == []
 
 
 def test_schema_to_info_resumo():

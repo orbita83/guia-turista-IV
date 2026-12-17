@@ -2,6 +2,7 @@
 
 import json
 import threading
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -10,12 +11,6 @@ from typing import Any
 from uuid import uuid4
 
 from filelock import FileLock
-
-from app.services.atrativos import enriquecer_viagem_legada
-
-
-class UnknownAttractionError(ValueError):
-    """Atrativo não pertence à lista persistida da viagem."""
 
 
 def default_trips_data() -> dict[str, Any]:
@@ -251,14 +246,17 @@ class TripStorage:
             self._write_unlocked(data)
             return True
 
-    def update_attraction_visit(
+    def update_trip[T](
         self,
         user_id: str,
         trip_id: str,
-        attraction_id: str,
-        visited: bool,
-    ) -> list[str] | None:
-        """Atualiza a marcação de um atrativo somente na viagem do usuário ativo."""
+        change: Callable[[dict[str, Any]], T],
+    ) -> T | None:
+        """Aplica `change` à viagem do usuário sob a trava e grava o resultado.
+
+        Devolve `None` se a viagem não pertence ao usuário. Se `change`
+        levantar exceção, nada é gravado.
+        """
         with self._lock, self._transaction_lock(user_id):
             is_visitor = user_id in self._visitor_trips or self._is_visitor(
                 user_id
@@ -287,35 +285,9 @@ class TripStorage:
             if trip is None:
                 return None
 
-            attractions = enriquecer_viagem_legada(trip).get('atrativos')
-            if not isinstance(attractions, list) or not any(
-                isinstance(item, dict) and item.get('id') == attraction_id
-                for item in attractions
-            ):
-                raise UnknownAttractionError(
-                    'Atrativo não pertence ao roteiro.'
-                )
-
-            ids = trip.get('atrativos_visitados_ids')
-            visited_ids = (
-                list(
-                    dict.fromkeys(
-                        item for item in ids if isinstance(item, str)
-                    )
-                )
-                if isinstance(ids, list)
-                else []
-            )
-            if visited:
-                if attraction_id not in visited_ids:
-                    visited_ids.append(attraction_id)
-            else:
-                visited_ids = [
-                    item for item in visited_ids if item != attraction_id
-                ]
-            trip['atrativos_visitados_ids'] = visited_ids
+            result = change(trip)
 
             if not is_visitor and data is not None:
                 data['atualizado_em'] = datetime.now(UTC).isoformat()
                 self._write_unlocked(data)
-            return visited_ids
+            return result

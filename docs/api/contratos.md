@@ -329,10 +329,46 @@ mensagem geral segura; essa leitura não altera o contrato do servidor.
 | Método e caminho | Resposta | Estado |
 | --- | --- | --- |
 | `GET /healthz` | `{ status: "ok" }` | executável |
-| `GET /readyz` | `{ status: "ready" }` ou `503 { status: "unavailable" }` | verifica recursos locais do lifespan; não afirma saúde de provedores externos |
+| `GET /readyz` | `{ status: "ready" }` ou `503 { status: "unavailable" }` | verifica recursos locais do lifespan e conectividade com o PostgreSQL (`SELECT 1`); não afirma saúde de provedores externos |
 | `GET /metrics` | métricas HTTP, circuit breakers e ciclo SSE | executável; registro local ao processo |
 | `GET /circuits` | `{ circuit_breakers: [...] }` | diagnóstico dos circuitos |
 | `GET /docs`, `GET /redoc` | OpenAPI interativo | executável |
+
+### Conta com e-mail e senha e JWT
+
+Cadastro, login, renovação e gestão da própria conta (issue #27). Google e
+visitante continuam por cookie de sessão. O token vale para as rotas desta seção;
+as rotas de roteiros seguem na sessão até a migração de Google e visitante.
+
+| Rota | Sucesso | Erros |
+| --- | --- | --- |
+| `POST /api/v1/usuarios/` | 201 | 409, 422 |
+| `GET /api/v1/usuarios/me` | 200 | 401 |
+| `GET /api/v1/usuarios/{id}` | 200 | 401, 403, 422 |
+| `PUT /api/v1/usuarios/{id}` | 200 | 401, 403, 409, 422 |
+| `DELETE /api/v1/usuarios/{id}` | 204 | 401, 403, 422 |
+| `POST /api/v1/auth/token` | 200 | 401, 422 |
+| `POST /api/v1/auth/refresh_token` | 200 | 401 |
+
+- **Cadastro e `PUT`:** corpo `{ nome, email, senha }`, sem campo extra. `nome` tem
+  de 1 a 120 caracteres, `email` até 254 e `senha` de 8 a 128. O e-mail é gravado em
+  minúsculas. O `PUT` substitui os três campos.
+- **Resposta da conta:** `{ id, nome, email, tipo }`. Nunca traz senha nem hash.
+- **Login:** formulário `application/x-www-form-urlencoded` com `username` (o
+  e-mail) e `password`, o mesmo formato do botão Authorize do `/docs`. E-mail
+  inexistente e senha errada recebem a mesma resposta 401.
+- **Token:** `{ access_token, token_type: "bearer", expires_in }`, também gravado no
+  cookie `guia_access_token` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1`; `Secure`
+  conforme `SESSION_COOKIE_SECURE`). Validade de `ACCESS_TOKEN_EXPIRE_MINUTES`
+  (30). Claims: `sub` (id), `auth_time` e `exp`.
+- **Renovação:** exige token ainda válido e responde 401 depois de 8 horas desde
+  `auth_time`, que a renovação preserva.
+- **Leitura do token:** `Authorization: Bearer` ou cookie; com os dois, vale o
+  Bearer. Todo 401 traz `WWW-Authenticate: Bearer`.
+- **Autorização:** `/usuarios/{id}` de outra conta responde 403, antes de consultar
+  o alvo. Remover a conta apaga as viagens dela por cascata.
+- **Configuração:** `SECRET_KEY` (obrigatória, 32 caracteres ou mais), `ALGORITHM`
+  (`HS256`) e `ACCESS_TOKEN_EXPIRE_MINUTES`. Sem a chave, a API não inicia.
 
 ## Rotas antigas aposentadas
 

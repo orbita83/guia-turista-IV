@@ -67,6 +67,16 @@ Cada `PontoTopografico` contém:
 - **Perda de Elevação Acumulada:**
   $$P = \sum |\Delta h_i| \quad \text{onde } \Delta h_i \le -\text{limiar\_ruido}$$
 
+### Penalização estimada de consumo
+
+`penalizacao_consumo_estimada_percent` usa subida e descida por quilômetro, para não crescer só porque a viagem é longa:
+
+```text
+penalização (%) = (0,7 × ganho_m − 0,25 × perda_m) / distância_km
+```
+
+O resultado fica entre -5% e +30%. Com distância zero, vale 0%. É uma estimativa, não uma medição. Em rotas longas, as 100 amostras ficam distantes entre si e subidas curtas podem não aparecer.
+
 ### Política de Filtragem de Ruído (Deadband):
 - Modelos digitais de elevação (SRTM/NED) apresentam oscilações verticais de alta frequência ($\pm 1$ a $3\text{ metros}$).
 - O serviço adota um **limiar de ruído padrão de $2{,}0\text{ metros}$** (`limiar_ruido_m = 2.0`). Variações inferiores ao limiar entre amostras adjacentes são desconsideradas para evitar inflação artificial de ganho/perda em trechos planos.
@@ -89,6 +99,10 @@ Cada `PontoTopografico` contém:
 ## 5. Resiliência e Tratamento de Falhas
 
 O serviço reutiliza o cliente assíncrono compartilhado `httpx.AsyncClient` gerenciado pelo lifespan da aplicação (`app.state.http_client`), evitando abertura/fechamento de conexões a cada ponto.
+
+Se o Open-Elevation falhar por qualquer motivo, o serviço consulta a elevação do Open-Meteo, com limite de 5 segundos e sem enviar a chave do Open-Elevation. Se a reserva responder, o status é `SUCESSO` e `mensagem` informa `Fonte: Open-Meteo (reserva)`. Se ela também falhar, vale a falha original, conforme a tabela.
+
+A telemetria não separa os dois provedores: `open_elevation` aparece como `disponivel` também quando a reserva respondeu.
 
 | Cenário de Falha | Status Retornado | Comportamento e Integridade |
 | --- | --- | --- |
