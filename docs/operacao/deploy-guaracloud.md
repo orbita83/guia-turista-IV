@@ -27,7 +27,9 @@ Localmente, `docker compose up -d --build` sobe o mesmo fluxo em `http://localho
 | `api` | Raiz `app/backend`, `Dockerfile` | `8001` | Privada | `1` | Trava de concorrência em memória (`DK-08`) |
 | `web` | Raiz `.`, `app/frontend/Dockerfile` | `8080` | Pública (HTTPS) | `1+` | `PORT` injetada pela plataforma |
 
-As contas e as viagens são persistidas no PostgreSQL 18 (após a issue #30), sobrevivendo a novos deploys do serviço `api`. Além disso, o contêiner `web` gera `/etc/nginx/resolver.conf` na subida (`valid=10s`) e resolve `API_URL` dinamicamente a cada requisição, evitando erro `502` se o serviço `api` trocar de IP sem reiniciar `web`.
+As contas e as viagens são persistidas no PostgreSQL 18 (após a issue #30), sobrevivendo a novos deploys do serviço `api`. Além disso, o contêiner `web` executa sem privilégios de `root` (`USER 101`, gravando arquivos temporários apenas em `/tmp/nginx`), expande automaticamente nomes curtos de serviço interno com o domínio `search` do `/etc/resolv.conf` em `15-dns-resolver.sh` e resolve `API_URL` dinamicamente a cada requisição (`valid=10s`), evitando erro `502` no Kubernetes/GuaraCloud ou quando o serviço `api` troca de IP sem reiniciar `web`.
+
+A API também habilita `GZipMiddleware` (`minimum_size=1024`, excluindo `text/event-stream` por padrão no Starlette) para reduzir payloads JSON grandes (como `/openapi.json`, planejamento e histórico) já no trecho interno `api → web` sem afetar o streaming SSE.
 
 ## Variáveis de ambiente (nomes)
 
@@ -65,13 +67,27 @@ No console do Google Cloud (APIs & Services → Credentials → cliente OAuth):
 
 ## Ambiente provisionado (GuaraCloud)
 
-*Pendente de preenchimento após o provisionamento no painel da GuaraCloud:*
+- **Projeto:** `Guia Inteligente IV` (slug `meu-projeto-8fde`, região `br-gru`, namespace `proj-meu-projeto-8fde-9f30d82e`)
+- **Endereço público (`Web` / `web-18311e`):** `https://web-18311e-meu-projeto-8fde.guaracloud.com` (raiz `/`, Dockerfile `app/frontend/Dockerfile`, porta `8080`, HTTPS público, variável `API_URL` sem `PORT`)
+- **Serviço privado (`Minha API` / `minha-api-23d7ec`):** `minha-api-23d7ec:8001` (raiz `/app/backend`, `Dockerfile`, porta `8001`, `1` réplica conforme `DK-08`, endpoint público desativado)
+- **Banco PostgreSQL 18 (`meu-postgres` / `meu-postgres-f5d1a7`):** PostgreSQL 18 gerenciado (`managed-18`, CNPG), privado em `meu-postgres-f5d1a7:5432`
+- **Branch de deploy:** `development` durante integração (`auto_deploy: true`); `main` na entrega final.
 
-- **Projeto:** `<pendente>`
-- **Endereço público (`web`):** `<pendente>`
-- **Serviço privado (`api`):** `<pendente>`
-- **Banco PostgreSQL 18:** `<pendente>`
-- **Branch de deploy:** `development` durante integração; `main` na entrega final.
+## Diagnóstico de rede interna na GuaraCloud (issue #66)
+
+Em `17/12/2026`, entre `08:35Z–08:51Z` e `09:50Z–10:01Z`, respostas maiores que ~16 KB vindas da `Minha API` (`/openapi.json` de 28 KB, `POST /api/v1/roteiros/planejar` e `GET /api/v1/roteiros/minhas-viagens`) falharam no proxy do `Web` com `upstream timed out (110: Operation timed out) while reading upstream` em `http://10.128.10.39:8001`, mesmo com a API encerrando as requisições com `200 OK` imediatamente e o mesmo conjunto funcionando localmente em menos de `0,2 s`.
+
+Diagnóstico executado com a CLI da GuaraCloud nos mesmos pods em execução (`svc-8e42b63f-64d47b7c55-hgbks` e `svc-607162ba-649cbcbd8-w6lhj`, commit `18f4f0d`):
+
+- `guara proxy` direto para `Minha API` (`:8001`): `28.086` bytes inteiros em `0,44s – 0,51s` (3/3).
+- `guara proxy` direto para `Web` (`:8080`): `28.086` bytes inteiros em `0,43s – 0,46s` (2/2).
+- `curl` no endereço público HTTPS após `10:46Z` (sem reinício dos pods): `28.086` bytes em `0,21s – 0,48s` (13/13 sem gzip) e `6.088` bytes em `0,19s – 0,24s` (5/5 com `--compressed`).
+
+**Causa e mitigações adotadas:**
+
+1. Intermitência na rede interna pod-a-pod da plataforma GuaraCloud (comprovada pela normalização nos mesmos pods sem redeploy), reportável ao suporte da plataforma com os horários e pods acima.
+2. Redução de `worker_processes` do nginx para `2` e isolamento de `proxy_buffering off` apenas em `/api/v1/roteiros/stream-guia` (mantendo buffering normal nas demais rotas).
+3. Ativação preventiva de `GZipMiddleware` na API (`minimum_size=1024`, sem comprimir `text/event-stream`) para trafegar respostas JSON comprimidas já no trecho interno `api → web` (`/openapi.json` cai de ~28 KB para ~6 KB).
 
 ## Verificação após deploy
 
