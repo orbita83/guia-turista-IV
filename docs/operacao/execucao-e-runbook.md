@@ -49,7 +49,7 @@ Observações:
 - A porta 8001 é a mesma do `npm run dev` do backend: use um ou outro.
 - `docker compose stop api` deve terminar com código 0. Durante a migração o SIGTERM só é tratado depois dela; se demorar, o Docker mata o contêiner (137) após 10 s.
 
-Enquanto a issue #30 não remove o JSON, as viagens ficam no volume `viagens_data` (`/dados/viagens.json`) e sobrevivem ao `docker compose down`.
+As viagens ficam no PostgreSQL, no volume `postgres_data`, e sobrevivem ao `docker compose down`. O arquivo `viagens.json` antigo não é mais lido nem importado; o volume `viagens_data` das versões anteriores pode ser removido com `docker volume rm`.
 
 ## Verificação rápida
 
@@ -101,11 +101,10 @@ Antes de homologação/produção, definir:
 
 - processo de build e publicação;
 - servidor/proxy e domínios da API;
-- armazenamento durável concorrente;
 - HTTPS, domínios e CORS;
 - secrets manager;
 - SLO, alertas, backup e recuperação;
-- migração do JSON se houver múltiplas instâncias.
+- trava de requisições ativas compartilhada, se houver múltiplas instâncias (DK-08).
 
 Referência da organização do repositório: [ADR-002 — Monorepo com Turborepo](../arquitetura/decisoes/ADR-002-monorepo-com-turborepo.md).
 

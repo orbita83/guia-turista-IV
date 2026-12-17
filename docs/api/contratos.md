@@ -230,10 +230,12 @@ A identidade é obtida exclusivamente do cookie de sessão assinado pelo backend
 cliente não pode escolher uma identidade enviando `X-User-Id`; esse header não é
 aceito como autenticação. Cookies são enviados com credenciais e devem ser protegidos
 por HTTPS em produção. O login Google valida o campo `aud` contra `GOOGLE_CLIENT_ID`.
-Visitantes mantêm roteiros somente em memória e perdem seus dados ao encerrar ou
-expirar a sessão. Usuários Google mantêm histórico em
-`app/backend/static/data/viagens.json`. No primeiro startup, se o arquivo não existir,
-o backend valida e copia o arquivo legado da raiz sem removê-lo.
+Todas as viagens ficam no PostgreSQL (`trips` e `visited_attractions`), filtradas
+pelo `id` do token. Visitantes têm as viagens apagadas junto com a conta, ao sair
+ou quando a sessão de 2 h expira. Em `/minhas-viagens/json`, a chave de `usuarios` e
+o `perfil.id` são o `id` do usuário, inclusive para visitante. `DELETE` de viagem
+inexistente, alheia ou com ID que não é UUID responde 204 sem efeito; GPX e
+`PATCH /visitas` respondem 404 nesses casos.
 
 Ao trocar de uma sessão Google para visitante, o Backend guarda o perfil Google
 validado e sua expiração no cookie de sessão assinado; o conteúdo de perfil salvo pelo

@@ -3,9 +3,17 @@ import re
 import time
 from http import HTTPStatus
 from typing import Annotated, Any
+from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+)
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
@@ -13,8 +21,9 @@ from app.dependencies import (
     CircuitBreakersDep,
     CurrentUser,
     HttpClientDep,
+    SessionFactoryDep,
     SettingsDep,
-    StorageDep,
+    TripServiceDep,
 )
 from app.schemas.trips import (
     AttractionVisitResponse,
@@ -25,17 +34,13 @@ from app.schemas.trips import (
     TripListResponse,
     ViagemLegada,
 )
-from app.services.auth import AuthenticatedAccount
 from app.services.gpx import generate_gpx
-from app.services.sessions import storage_user_key
-from app.services.trips import (
+from app.services.trip_service import (
     UnknownAttractionError,
-    delete_trip,
-    list_trips,
-    persist_trip,
-    plan_trip,
-    set_attraction_visit,
+    parse_trip_id,
+    persist_trip_in_background,
 )
+from app.services.trips import plan_trip
 
 router = APIRouter(prefix='/api/v1/roteiros', tags=['roteiros'])
 _locks_guard = asyncio.Lock()
@@ -49,21 +54,29 @@ WARNING_TIMEOUT = (
 )
 
 
-def _storage_key(account: AuthenticatedAccount) -> str:
-    return storage_user_key(account.user.id, account.user.kind)
-
-
-def _storage_profile(account: AuthenticatedAccount) -> dict[str, Any]:
-    return {
-        'id': _storage_key(account),
-        'nome': account.user.name,
-        'email': account.user.email or '',
-        'foto': account.user.picture_url or '',
-        'tipo': account.user.kind.value,
+TRIP_NOT_FOUND = 'Roteiro não encontrado.'
+TRIP_NOT_FOUND_RESPONSE: dict[int | str, dict[str, Any]] = {
+    HTTPStatus.NOT_FOUND: {
+        'description': 'Roteiro não encontrado para a identidade ativa'
     }
+}
+UNAUTHORIZED_RESPONSE: dict[int | str, dict[str, Any]] = {
+    HTTPStatus.UNAUTHORIZED: {'description': 'Sessão ausente ou expirada'}
+}
+
+type TripIdPath = Annotated[str, Path(min_length=1, max_length=64)]
 
 
-def _request_key(user_id: str, payload: TripCreateRequest) -> str:
+def _trip_id_or_404(raw_id: str) -> UUID:
+    trip_id = parse_trip_id(raw_id)
+    if trip_id is None:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND, detail=TRIP_NOT_FOUND
+        )
+    return trip_id
+
+
+def _request_key(user_id: int, payload: TripCreateRequest) -> str:
     values = (
         payload.origem_cidade.strip().lower(),
         payload.origem_uf.strip().upper(),
@@ -80,11 +93,15 @@ async def _wait_for_disconnect(request: Request) -> None:
             return
 
 
-@router.get('/minhas-viagens', response_model=TripListResponse)
+@router.get(
+    '/minhas-viagens',
+    response_model=TripListResponse,
+    responses=UNAUTHORIZED_RESPONSE,
+)
 async def get_my_trips(
-    user: CurrentUser, storage: StorageDep
+    user: CurrentUser, service: TripServiceDep
 ) -> TripListResponse:
-    trips = await run_in_threadpool(list_trips, storage, _storage_key(user))
+    trips = await service.list_trips(user.user.id)
     return TripListResponse(
         viagens=[ViagemLegada.model_validate(trip) for trip in trips]
     )
@@ -94,14 +111,13 @@ async def get_my_trips(
     '/minhas-viagens/json',
     response_model=TripExportResponse,
     response_model_exclude_unset=True,
+    responses=UNAUTHORIZED_RESPONSE,
 )
 async def get_my_trips_json(
-    user: CurrentUser, storage: StorageDep
+    user: CurrentUser, service: TripServiceDep
 ) -> dict[str, Any]:
     """Expõe os metadados antigos da base, isolando a exportação ao usuário ativo."""
-    return await run_in_threadpool(
-        storage.data_for_user, _storage_key(user), _storage_profile(user)
-    )
+    return await service.export_user_data(user.user)
 
 
 @router.post(
@@ -121,13 +137,16 @@ async def create_trip(
     background_tasks: BackgroundTasks,
     user: CurrentUser,
     client: HttpClientDep,
-    storage: StorageDep,
+    session_factory: SessionFactoryDep,
     circuit_breakers: CircuitBreakersDep,
     settings: SettingsDep,
 ) -> TripCreateResponse:
-    storage_key = _storage_key(user)
-    profile = _storage_profile(user)
-    key = _request_key(storage_key, payload)
+    if session_factory is None:
+        raise HTTPException(
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+            detail='Banco de dados indisponível.',
+        )
+    key = _request_key(user.user.id, payload)
     now = time.monotonic()
     async with _locks_guard:
         expired_keys = [
@@ -153,16 +172,13 @@ async def create_trip(
         planning = asyncio.create_task(
             plan_trip(
                 form,
-                profile,
                 client=client,
-                storage=storage,
                 states=settings.states,
                 gemini_api_key=settings.gemini_api_key,
                 gemini_timeout_seconds=settings.gemini_timeout_seconds,
                 open_elevation_api_key=settings.open_elevation_api_key,
                 overpass_url=settings.overpass_url,
                 circuit_breakers=circuit_breakers,
-                persist=False,
             )
         )
         disconnect = asyncio.create_task(_wait_for_disconnect(request))
@@ -196,8 +212,14 @@ async def create_trip(
             _active_requests.discard(key)
 
     diagnostic = trip.get('diagnostico_ia')
+    # Sessão própria na tarefa de fundo: nenhuma conexão fica presa ao
+    # planejamento, e desconexão antes daqui não grava nada (DB-11, DB-12).
     background_tasks.add_task(
-        persist_trip, storage, storage_key, trip, profile
+        persist_trip_in_background,
+        session_factory,
+        user.user.id,
+        trip,
+        request_id=getattr(request.state, 'request_id', None),
     )
     warning = None
     if (
@@ -210,11 +232,18 @@ async def create_trip(
     )
 
 
-@router.delete('/{trip_id}', status_code=HTTPStatus.NO_CONTENT)
+@router.delete(
+    '/{trip_id}',
+    status_code=HTTPStatus.NO_CONTENT,
+    responses=UNAUTHORIZED_RESPONSE,
+)
 async def remove_trip(
-    trip_id: str, user: CurrentUser, storage: StorageDep
+    trip_id: TripIdPath, user: CurrentUser, service: TripServiceDep
 ) -> None:
-    await run_in_threadpool(delete_trip, storage, _storage_key(user), trip_id)
+    parsed_id = parse_trip_id(trip_id)
+    # Remover viagem inexistente ou alheia continua respondendo 204.
+    if parsed_id is not None:
+        await service.delete_trip(user.user.id, parsed_id)
 
 
 @router.get(
@@ -225,23 +254,23 @@ async def remove_trip(
             'content': {'application/gpx+xml': {}},
             'description': 'Arquivo GPX 1.1',
         },
-        HTTPStatus.UNAUTHORIZED: {'description': 'Sessão ausente ou expirada'},
-        HTTPStatus.NOT_FOUND: {
-            'description': 'Roteiro não encontrado para a identidade ativa'
+        **UNAUTHORIZED_RESPONSE,
+        **TRIP_NOT_FOUND_RESPONSE,
+        HTTPStatus.UNPROCESSABLE_CONTENT: {
+            'description': 'Roteiro sem geometria exportável'
         },
     },
 )
 async def export_trip_gpx(
-    trip_id: str,
+    trip_id: TripIdPath,
     user: CurrentUser,
-    storage: StorageDep,
+    service: TripServiceDep,
     alternative: Annotated[int, Query(ge=-1)] = -1,
 ) -> Response:
-    trips = await run_in_threadpool(storage.list_for_user, _storage_key(user))
-    trip = next((item for item in trips if item.get('id') == trip_id), None)
+    trip = await service.get_trip(user.user.id, _trip_id_or_404(trip_id))
     if trip is None:
         raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND, detail='Roteiro não encontrado.'
+            status_code=HTTPStatus.NOT_FOUND, detail=TRIP_NOT_FOUND
         )
     try:
         content = await run_in_threadpool(generate_gpx, trip, alternative)
@@ -259,21 +288,32 @@ async def export_trip_gpx(
     )
 
 
-@router.patch('/{trip_id}/visitas', response_model=AttractionVisitResponse)
+@router.patch(
+    '/{trip_id}/visitas',
+    response_model=AttractionVisitResponse,
+    responses={
+        **UNAUTHORIZED_RESPONSE,
+        **TRIP_NOT_FOUND_RESPONSE,
+        HTTPStatus.UNPROCESSABLE_CONTENT: {
+            'description': 'Atrativo não pertence ao roteiro'
+        },
+    },
+)
 async def update_attraction_visit(
-    trip_id: str,
+    trip_id: TripIdPath,
     payload: AttractionVisitUpdate,
     user: CurrentUser,
-    storage: StorageDep,
+    service: TripServiceDep,
 ) -> AttractionVisitResponse:
+    parsed_id = _trip_id_or_404(trip_id)
+    change = (
+        service.mark_attraction_visited
+        if payload.visitado
+        else service.unmark_attraction_visited
+    )
     try:
-        visited_ids = await run_in_threadpool(
-            set_attraction_visit,
-            storage,
-            _storage_key(user),
-            trip_id,
-            payload.atrativo_id,
-            payload.visitado,
+        visited_ids = await change(
+            user.user.id, parsed_id, payload.atrativo_id
         )
     except UnknownAttractionError as exc:
         raise HTTPException(
@@ -281,7 +321,7 @@ async def update_attraction_visit(
         ) from exc
     if visited_ids is None:
         raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND, detail='Roteiro não encontrado.'
+            status_code=HTTPStatus.NOT_FOUND, detail=TRIP_NOT_FOUND
         )
     return AttractionVisitResponse(
         roteiro_id=trip_id,

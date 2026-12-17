@@ -2,10 +2,11 @@
 
 import logging
 from http import HTTPStatus
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.operational import operational_snapshot
 from app.dependencies import (
@@ -14,8 +15,8 @@ from app.dependencies import (
     CurrentAccount,
     HttpClientDep,
     OptionalCurrentAccount,
-    OptionalStorageDep,
     SettingsDep,
+    TripServiceDep,
 )
 from app.models import User as DomainUser
 from app.models import UserKind
@@ -37,11 +38,7 @@ from app.services.auth import (
     SessionGrant,
 )
 from app.services.integrations import verify_google_token
-from app.services.sessions import (
-    session_timing,
-    storage_user_key,
-    visitor_remaining_ms,
-)
+from app.services.sessions import session_timing, visitor_remaining_ms
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/v1/auth', tags=['autenticação'])
@@ -53,11 +50,9 @@ class AuthDeps:
     def __init__(
         self,
         service: AuthServiceDep,
-        storage: OptionalStorageDep,
         settings: SettingsDep,
     ) -> None:
         self.service = service
-        self.storage = storage
         self.settings = settings
 
 
@@ -84,24 +79,9 @@ def _user_response(user: DomainUser) -> User:
     )
 
 
-def _forget_visitor_storage(storage: Any, visitor_id: int | None) -> None:
-    if storage is None or visitor_id is None:
-        return
-    try:
-        key = storage_user_key(visitor_id, UserKind.visitante)
-        storage.forget_visitor(key)
-    except (OSError, ValueError, RuntimeError) as exc:
-        logger.warning(
-            'Falha ao limpar viagens temporárias do visitante %s (%s).',
-            visitor_id,
-            type(exc).__name__,
-        )
-
-
 def _grant_response(
     grant: SessionGrant, response: Response, deps: AuthDeps
 ) -> UserResponse:
-    _forget_visitor_storage(deps.storage, grant.removed_visitor_id)
     set_access_token_cookie(response, grant.token, deps.settings)
     started, duration_ms = session_timing(
         grant.account.claims.auth_time, now=grant.account.claims.auth_time
@@ -117,7 +97,7 @@ def _grant_response(
 async def get_session(
     request: Request,
     account: OptionalCurrentAccount,
-    storage: OptionalStorageDep,
+    trips: TripServiceDep,
     settings: SettingsDep,
 ) -> SessionResponse:
     """Devolve o estado atual da sessão e os parâmetros iniciais da SPA."""
@@ -127,12 +107,12 @@ async def get_session(
         else (None, None)
     )
     operational = None
-    if account is not None and storage is not None:
+    if account is not None:
         try:
             operational = operational_snapshot(
-                storage, request.app.state.started_at
+                await trips.count_persisted(), request.app.state.started_at
             )
-        except OSError, ValueError, TypeError, AttributeError:
+        except SQLAlchemyError, OSError, AttributeError:
             # Falha nas métricas não impede o bootstrap da sessão.
             logger.warning(
                 'Telemetria operacional indisponível ao consultar sessão.'
@@ -237,10 +217,6 @@ async def login_visitor(
 ) -> UserResponse:
     """Cria conta visitante de 2h e emite token JWT em cookie HttpOnly."""
     grant = await deps.service.login_visitor(current=account)
-    if deps.storage is not None:
-        deps.storage.ensure_visitor(
-            storage_user_key(grant.account.user.id, UserKind.visitante)
-        )
     return _grant_response(grant, response, deps)
 
 
@@ -277,8 +253,7 @@ async def logout(
     deps: AuthDepsDep,
 ) -> Response:
     """Apaga o cookie de acesso e remove a conta visitante do banco."""
-    removed_visitor_id = await deps.service.logout(account)
-    _forget_visitor_storage(deps.storage, removed_visitor_id)
+    await deps.service.logout(account)
     response = Response(status_code=HTTPStatus.NO_CONTENT)
     clear_access_token_cookie(response, deps.settings)
     return response

@@ -7,7 +7,6 @@ import httpx
 import pytest
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
-from app.core.storage import TripStorage
 from app.services.integrations import (
     geocode,
     get_route,
@@ -17,10 +16,8 @@ from app.services.integrations import (
 )
 from app.services.trips import (
     InvalidTripInput,
-    UnknownAttractionError,
     plan_trip,
     sanitize_input,
-    set_attraction_visit,
 )
 
 STATES = {'PE': 'Pernambuco', 'PI': 'Piauí', 'BA': 'Bahia'}
@@ -44,31 +41,6 @@ def test_settings_preserve_legacy_and_current_timeout_environment(
     monkeypatch.delenv('GEMINI_TIMEOUT_SECONDS', raising=False)
     monkeypatch.setenv(key, value)
     assert Settings(_env_file=None).gemini_timeout_seconds == expected  # type: ignore[call-arg]
-
-
-def test_settings_copy_legacy_trip_file_without_removing_source(
-    tmp_path,
-) -> None:
-    from app.core.config import Settings
-
-    legacy_file = tmp_path / 'legacy' / 'viagens.json'
-    backend_file = tmp_path / 'backend' / 'static' / 'data' / 'viagens.json'
-    legacy_file.parent.mkdir(parents=True)
-    legacy_file.write_text(
-        '{"usuarios":{},"total_roteiros":0}', encoding='utf-8'
-    )
-
-    settings = Settings(  # type: ignore[call-arg]
-        _env_file=None,
-        trips_file=backend_file,
-        legacy_trips_file=legacy_file,
-    )
-    settings.migrate_legacy_trips_file()
-
-    assert backend_file.read_text(encoding='utf-8') == legacy_file.read_text(
-        encoding='utf-8'
-    )
-    assert legacy_file.exists()
 
 
 def test_state_abbreviation_preserves_accent_insensitive_matching() -> None:
@@ -422,94 +394,6 @@ def test_sanitize_input_matches_legacy_cleanup_and_limit() -> None:
     assert len(sanitize_input('x' * 100)) == 80
 
 
-def test_storage_keeps_visitor_in_memory_and_persistent_user_isolated(
-    tmp_path,
-) -> None:
-    storage = TripStorage(tmp_path / 'viagens.json')
-    visitor = {'id': 'v-1', 'origem': 'A', 'destino': 'B'}
-    google = {'id': 'g-1', 'origem': 'C', 'destino': 'D'}
-    storage.ensure_visitor('visitante_123')
-    storage.add_for_user('visitante_123', visitor, {'tipo': 'visitante'})
-    storage.add_for_user(
-        'google-1', google, {'id': 'google-1', 'tipo': 'google'}
-    )
-
-    assert storage.list_for_user('visitante_123') == [visitor]
-    assert storage.list_for_user('google-1') == [google]
-    assert storage.list_for_user('other-user') == []
-    assert storage.all_data()['total_roteiros'] == 1
-
-    storage.forget_visitor('visitante_123')
-    assert storage.list_for_user('visitante_123') == []
-
-
-def test_storage_updates_visits_atomically_without_cross_user_access(
-    tmp_path,
-) -> None:
-    storage_path = tmp_path / 'viagens.json'
-    storage = TripStorage(storage_path)
-    trip = {
-        'id': 'trip-1',
-        'atrativos': [{'id': 'poi-1'}],
-        'atrativos_visitados_ids': [],
-    }
-    other_trip = {'id': 'private-trip', 'atrativos_visitados_ids': []}
-    storage.add_for_user(
-        'google-1', trip, {'id': 'google-1', 'tipo': 'google'}
-    )
-    storage.add_for_user(
-        'google-2', other_trip, {'id': 'google-2', 'tipo': 'google'}
-    )
-
-    assert set_attraction_visit(
-        storage, 'google-1', 'trip-1', 'poi-1', True
-    ) == ['poi-1']
-    assert set_attraction_visit(
-        storage, 'google-1', 'trip-1', 'poi-1', True
-    ) == ['poi-1']
-    assert (
-        set_attraction_visit(storage, 'google-1', 'trip-1', 'poi-1', False)
-        == []
-    )
-    assert (
-        set_attraction_visit(
-            storage, 'google-1', 'private-trip', 'poi-2', True
-        )
-        is None
-    )
-    assert storage.list_for_user('google-2') == [other_trip]
-    assert TripStorage(storage_path).list_for_user('google-1') == [
-        {
-            'id': 'trip-1',
-            'atrativos': [{'id': 'poi-1'}],
-            'atrativos_visitados_ids': [],
-        }
-    ]
-
-    storage.ensure_visitor('visitante_1')
-    storage.add_for_user(
-        'visitante_1',
-        {'id': 'visitor-trip', 'atrativos': [{'id': 'poi-visitor'}]},
-        {'tipo': 'visitante'},
-    )
-    assert set_attraction_visit(
-        storage, 'visitante_1', 'visitor-trip', 'poi-visitor', True
-    ) == ['poi-visitor']
-    assert storage.list_for_user('visitante_1')[0][
-        'atrativos_visitados_ids'
-    ] == ['poi-visitor']
-
-
-class MemoryStorage:
-    def __init__(self) -> None:
-        self.trips: list[dict[str, Any]] = []
-
-    def add_for_user(
-        self, user_id: str, trip: dict[str, Any], profile: dict[str, Any]
-    ) -> None:
-        self.trips.insert(0, trip)
-
-
 def make_breakers(
     weather_threshold: int = 3,
     guide_threshold: int = 2,
@@ -561,7 +445,7 @@ async def successful_guide(destination, *, api_key, timeout_seconds):
 
 
 @pytest.mark.asyncio
-async def test_plan_trip_keeps_trip_fields_and_persists_result(
+async def test_plan_trip_keeps_trip_fields_without_persisting(
     monkeypatch,
 ) -> None:
     from app.services import trips
@@ -587,7 +471,6 @@ async def test_plan_trip_keeps_trip_fields_and_persists_result(
     monkeypatch.setattr(trips, 'get_weather', fake_weather)
     monkeypatch.setattr(trips, 'get_route', fake_route)
     monkeypatch.setattr(trips, 'get_guide_with_diagnostics', fake_guide)
-    storage = MemoryStorage()
     async with httpx.AsyncClient() as client:
         trip = await plan_trip(
             {
@@ -596,9 +479,7 @@ async def test_plan_trip_keeps_trip_fields_and_persists_result(
                 'destino_cidade': 'Salvador',
                 'destino_uf': 'BA',
             },
-            {'id': 'visitor', 'tipo': 'visitante'},
             client=client,
-            storage=storage,  # type: ignore[arg-type]
             states=STATES,
             gemini_api_key='',
             gemini_timeout_seconds=1,
@@ -625,7 +506,6 @@ async def test_plan_trip_keeps_trip_fields_and_persists_result(
     assert (
         trip['telemetria']['provedores']['open_elevation'] == 'nao_consultado'
     )
-    assert storage.trips == [trip]
 
 
 @pytest.mark.asyncio
@@ -634,9 +514,7 @@ async def test_plan_trip_rejects_empty_city_before_network_call() -> None:
         with pytest.raises(InvalidTripInput):
             await plan_trip(
                 {'origem_cidade': '', 'destino_cidade': 'Salvador'},
-                {'id': 'u1'},
                 client=client,
-                storage=MemoryStorage(),  # type: ignore[arg-type]
                 states=STATES,
                 gemini_api_key='',
                 gemini_timeout_seconds=1,
@@ -677,7 +555,6 @@ async def test_weather_breaker_opens_skips_provider_and_recovers(
         )
 
     breakers = make_breakers(weather_threshold=2, recovery_timeout=5)
-    storage = MemoryStorage()
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(weather_response)
     ) as client:
@@ -685,9 +562,7 @@ async def test_weather_breaker_opens_skips_provider_and_recovers(
         async def make_trip() -> dict[str, Any]:
             return await trips.plan_trip(
                 plan_form(),
-                {'id': 'weather-user'},
                 client=client,
-                storage=storage,  # type: ignore[arg-type]
                 states=STATES,
                 gemini_api_key='test-key',
                 gemini_timeout_seconds=1,
@@ -753,9 +628,7 @@ async def test_invalid_weather_coordinates_do_not_open_breaker(
     ) as client:
         trip = await trips.plan_trip(
             plan_form(),
-            {'id': 'invalid-weather-user'},
             client=client,
-            storage=MemoryStorage(),  # type: ignore[arg-type]
             states=STATES,
             gemini_api_key='test-key',
             gemini_timeout_seconds=1,
@@ -807,16 +680,13 @@ async def test_guide_breaker_opens_uses_fallback_and_recovers(
 
     monkeypatch.setattr(guide, '_request_guide', guide_request)
     breakers = make_breakers(guide_threshold=2, recovery_timeout=5)
-    storage = MemoryStorage()
 
     async with httpx.AsyncClient() as client:
 
         async def make_trip() -> dict[str, Any]:
             return await trips.plan_trip(
                 plan_form(),
-                {'id': 'guide-user'},
                 client=client,
-                storage=storage,  # type: ignore[arg-type]
                 states=STATES,
                 gemini_api_key='test-key',
                 gemini_timeout_seconds=1,
@@ -885,9 +755,7 @@ async def test_missing_guide_key_does_not_count_as_provider_failure(
         for _ in range(3):
             trip = await trips.plan_trip(
                 plan_form(),
-                {'id': 'missing-key-user'},
                 client=client,
-                storage=MemoryStorage(),  # type: ignore[arg-type]
                 states=STATES,
                 gemini_api_key=' ',
                 gemini_timeout_seconds=1,
@@ -908,7 +776,6 @@ async def test_cancelled_weather_call_does_not_count_as_breaker_failure(
 
     started = asyncio.Event()
     never_release = asyncio.Event()
-    stored = MemoryStorage()
 
     async def slow_weather(client, latitude, longitude):
         started.set()
@@ -924,9 +791,7 @@ async def test_cancelled_weather_call_does_not_count_as_breaker_failure(
         planning = asyncio.create_task(
             trips.plan_trip(
                 plan_form(),
-                {'id': 'cancelled-weather-user'},
                 client=client,
-                storage=stored,  # type: ignore[arg-type]
                 states=STATES,
                 gemini_api_key='test-key',
                 gemini_timeout_seconds=1,
@@ -940,7 +805,6 @@ async def test_cancelled_weather_call_does_not_count_as_breaker_failure(
 
     assert breakers['weather'].state == CircuitState.CLOSED
     assert breakers['weather'].failure_count == 0
-    assert stored.trips == []
 
 
 @pytest.mark.asyncio
@@ -954,7 +818,6 @@ async def test_cancelled_guide_call_does_not_count_as_breaker_failure(
     started = threading.Event()
     release = threading.Event()
     finished = threading.Event()
-    stored = MemoryStorage()
 
     def blocked_guide_request(
         destination: str, api_key: str, timeout_seconds: float
@@ -977,9 +840,7 @@ async def test_cancelled_guide_call_does_not_count_as_breaker_failure(
         planning = asyncio.create_task(
             trips.plan_trip(
                 plan_form(),
-                {'id': 'cancelled-guide-user'},
                 client=client,
-                storage=stored,  # type: ignore[arg-type]
                 states=STATES,
                 gemini_api_key='test-key',
                 gemini_timeout_seconds=2,
@@ -995,7 +856,6 @@ async def test_cancelled_guide_call_does_not_count_as_breaker_failure(
     assert await asyncio.to_thread(finished.wait, 1)
     assert breakers['guide'].state == CircuitState.CLOSED
     assert breakers['guide'].failure_count == 0
-    assert stored.trips == []
 
 
 @pytest.mark.asyncio
@@ -1032,9 +892,7 @@ async def test_concurrent_plans_update_shared_breaker_without_lost_failures(
             *(
                 trips.plan_trip(
                     plan_form(),
-                    {'id': f'concurrent-user-{index}'},
                     client=client,
-                    storage=MemoryStorage(),  # type: ignore[arg-type]
                     states=STATES,
                     gemini_api_key='test-key',
                     gemini_timeout_seconds=1,
@@ -1093,9 +951,7 @@ async def test_mocked_pipeline_runs_independent_stages_concurrently(
     async with httpx.AsyncClient() as client:
         trip = await trips.plan_trip(
             plan_form(),
-            {'id': 'performance-user'},
             client=client,
-            storage=MemoryStorage(),  # type: ignore[arg-type]
             states=STATES,
             gemini_api_key='test-key',
             gemini_timeout_seconds=1,
@@ -1105,31 +961,3 @@ async def test_mocked_pipeline_runs_independent_stages_concurrently(
     assert peak == {'geocode': 2, 'providers': 2}
     assert trip['origem'] == 'Recife - PE'
     assert trip['destino'] == 'Salvador - BA'
-
-
-def test_marcar_atrativo_de_fora_do_roteiro_levanta_erro_e_nao_grava(
-    tmp_path,
-) -> None:
-    storage_path = tmp_path / 'viagens.json'
-    storage = TripStorage(storage_path)
-    trip = {'id': 'trip-1', 'atrativos': [{'id': 'poi-1'}]}
-    storage.add_for_user(
-        'google-1', trip, {'id': 'google-1', 'tipo': 'google'}
-    )
-
-    with pytest.raises(UnknownAttractionError):
-        set_attraction_visit(storage, 'google-1', 'trip-1', 'poi-x', True)
-
-    assert TripStorage(storage_path).list_for_user('google-1') == [trip]
-
-
-def test_atualizar_viagem_inexistente_devolve_none_sem_aplicar_mudanca(
-    tmp_path,
-) -> None:
-    storage = TripStorage(tmp_path / 'viagens.json')
-    calls: list[dict[str, Any]] = []
-
-    result = storage.update_trip('google-1', 'trip-1', calls.append)
-
-    assert result is None
-    assert calls == []

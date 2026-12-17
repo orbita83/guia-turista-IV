@@ -2,15 +2,9 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 
-import pytest
 from freezegun import freeze_time
 
-from app.models import UserKind
-from app.services.sessions import (
-    session_timing,
-    storage_user_key,
-    visitor_remaining_ms,
-)
+from app.services.sessions import session_timing, visitor_remaining_ms
 
 NOW = '2026-12-16T12:00:00+00:00'
 NOW_DT = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
@@ -49,18 +43,3 @@ def test_tempo_restante_visitante_calcula_e_limita_em_zero() -> None:
     assert (
         visitor_remaining_ms(NOW_DT - timedelta(seconds=1), now=NOW_DT) == 0.0
     )
-
-
-@pytest.mark.parametrize(
-    ('kind', 'expected'),
-    [
-        (UserKind.visitante, 'visitante_42'),
-        ('visitante', 'visitante_42'),
-        (UserKind.local, '42'),
-        (UserKind.google, '42'),
-    ],
-)
-def test_chave_de_armazenamento_separa_visitante(
-    kind: UserKind | str, expected: str
-) -> None:
-    assert storage_user_key(42, kind) == expected

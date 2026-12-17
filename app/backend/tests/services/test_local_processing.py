@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from app.core.circuit_breaker import CircuitBreaker
-from app.core.storage import TripStorage
 from app.services import trips
 
 
@@ -87,9 +86,7 @@ def integrations(monkeypatch):
     monkeypatch.setattr(trips, 'calcular_custos_viagem', costs)
 
 
-async def plan(
-    guide_seconds: str, *, vehicle=False, persist=False
-) -> dict[str, float]:
+async def plan(guide_seconds: str, *, vehicle=False) -> dict[str, float]:
     token = clock.set(Clock())
     try:
         form: dict[str, Any] = {
@@ -99,22 +96,15 @@ async def plan(
         if vehicle:
             form['propulsao'] = 'combustao'
 
-        def save(*args):
-            # Gravação lenta não pertence à métrica local.
-            clock.get().seconds += 10
-
         trip = await trips.plan_trip(
             form,
-            {'id': 'visitor', 'tipo': 'visitante'},
             client=cast(httpx.AsyncClient, object()),
-            storage=cast(TripStorage, SimpleNamespace(add_for_user=save)),
             states={},  # type: ignore[arg-type]
             gemini_api_key=guide_seconds,
             gemini_timeout_seconds=60,
             circuit_breakers={
                 name: CircuitBreaker(name) for name in ('weather', 'guide')
             },
-            persist=persist,
         )
         return trip['telemetria']['duracoes_etapas_ms']
     finally:
@@ -174,16 +164,13 @@ async def test_destino_recebe_apenas_locais_proprios_e_complementa_catalogo(
                 'destino_cidade': 'Abaiara',
                 'destino_uf': 'CE',
             },
-            {'id': 'visitor', 'tipo': 'visitante'},
             client=cast(httpx.AsyncClient, object()),
-            storage=SimpleNamespace(add_for_user=lambda *_: None),  # type: ignore[arg-type]
             states={'CE': 'Ceará'},
             gemini_api_key='',
             gemini_timeout_seconds=60,
             circuit_breakers={
                 name: CircuitBreaker(name) for name in ('weather', 'guide')
             },
-            persist=False,
         )
     finally:
         clock.reset(token)
@@ -196,10 +183,8 @@ async def test_destino_recebe_apenas_locais_proprios_e_complementa_catalogo(
 
 
 @pytest.mark.asyncio
-async def test_local_thread_calculation_and_costs_are_included_but_not_storage(
-    integrations,
-):
-    result = await plan('6', vehicle=True, persist=True)
+async def test_local_thread_calculation_and_costs_are_included(integrations):
+    result = await plan('6', vehicle=True)
     assert (
         result['processamento_interno_ms'] == 23
     )  # 5 + 7 autonomia + 11 custos

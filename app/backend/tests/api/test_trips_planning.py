@@ -1,0 +1,804 @@
+"""Planejamento pela API: contrato, persistência, cancelamento e 409."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import MutableMapping
+from typing import Any, cast
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import BackgroundTasks, Request
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.circuit_breaker import CircuitBreaker
+from app.core.config import get_settings
+from app.dependencies import (
+    get_current_account,
+    get_session_factory,
+)
+from app.main import app
+from app.repositories import TripRepository
+from app.schemas.trips import TripCreateRequest
+from app.services.trip_service import TripService
+from tests.conftest import (
+    OpenSessionCounter,
+    authenticated_account,
+    stored_trips,
+)
+
+
+def test_planning_persists_once_in_background_after_response(
+    client: TestClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routers import trips as trips_router
+
+    sessions = OpenSessionCounter(db_session_factory)
+    app.dependency_overrides[get_session_factory] = lambda: sessions
+    trip_id = str(uuid4())
+    seen: dict[str, Any] = {}
+
+    async def fake_plan_trip(form, **kwargs):
+        seen['open_sessions'] = sessions.open_sessions
+        async with db_session_factory() as session:
+            seen['stored'] = await TripService(
+                session, TripRepository(session)
+            ).list_trips(int(seen['user_id']))
+        return {
+            'id': trip_id,
+            'origem': 'Recife - PE',
+            'destino': 'Olinda - PE',
+            'percurso': {'distancia': '10 km', 'tempo': '20 min'},
+        }
+
+    monkeypatch.setattr(trips_router, 'plan_trip', fake_plan_trip)
+    visitor = client.post('/api/v1/auth/visitor')
+    assert visitor.status_code == 200
+    seen['user_id'] = visitor.json()['usuario']['id']
+
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Olinda',
+            'destino_uf': 'PE',
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()['viagem']['id'] == trip_id
+    assert seen['open_sessions'] == 0
+    assert seen['stored'] == []
+    assert [
+        item['id']
+        for item in stored_trips(db_session_factory, seen['user_id'])
+    ] == [trip_id]
+
+
+def test_fluxo_integrado_planejamento_guia_visitas_e_isolamento(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.services.trips as services
+    from app.core.config import get_settings
+    from app.dependencies import get_http_client
+
+    async def geocode(_client, city, state, _states):
+        return (-8.0, -34.0, f'{city} - {state}')
+
+    async def weather(_client, _lat, _lon):
+        return {
+            'temperatura': '28 °C',
+            'sensacao_termica': '29 °C',
+            'umidade': '70%',
+            'vento': '10 km/h',
+        }
+
+    async def http_client():
+        def response(request):
+            if request.method == 'POST':
+                assert request.headers['X-API-Key'] == 'chave-de-teste'
+                return httpx.Response(
+                    200,
+                    json={'results': [{'elevation': 10}, {'elevation': 20}]},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    'code': 'Ok',
+                    'routes': [
+                        {
+                            'distance': 1000,
+                            'duration': 60,
+                            'geometry': {
+                                'type': 'LineString',
+                                'coordinates': [[-34, -8], [-34.01, -8.01]],
+                            },
+                        }
+                    ],
+                },
+            )
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(response)
+        ) as mocked:
+            yield mocked
+
+    monkeypatch.setattr(services, 'geocode', geocode)
+    monkeypatch.setattr(services, 'get_weather', weather)
+    monkeypatch.setattr(get_settings(), 'gemini_api_key', '')
+    monkeypatch.setattr(
+        get_settings(), 'open_elevation_api_key', 'chave-de-teste'
+    )
+    app.dependency_overrides[get_http_client] = http_client
+    assert client.post('/api/v1/auth/visitor').status_code == 200
+    created = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Olinda',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Recife',
+            'destino_uf': 'PE',
+            'duracao_dias': 3,
+            'perfis': ['cultural', 'familia'],
+            'propulsao': 'combustao',
+            'consumo_km_l': 12,
+            'capacidade_tanque_l': 50,
+            'preco_combustivel_l': 6,
+            'passageiros': 2,
+        },
+    )
+    assert created.status_code == 200
+    trip = created.json()['viagem']
+    assert trip['clima']['sensacao_termica'] == '29 °C'
+    assert trip['percurso']['altimetria']['sucesso'] is True
+    assert trip['percurso']['custos']['total_completo'] is False
+    assert trip['parametros']['perfis'] == ['cultural', 'familia']
+
+    stream = client.post(
+        '/api/v1/roteiros/stream-guia',
+        json={
+            'destino': trip['destino'],
+            'dias_estadia': 3,
+            'estilo_viagem': 'cultural, familia',
+            'clima_info': trip['clima'],
+        },
+    )
+    assert stream.status_code == 200
+    assert stream.headers['content-type'].startswith('text/event-stream')
+    assert 'event: telemetry' in stream.text
+    assert 'event: replace' in stream.text
+    assert 'event: done' in stream.text
+    trip_id = trip['id']
+    visit = client.patch(
+        f'/api/v1/roteiros/{trip_id}/visitas',
+        json={'atrativo_id': 'atrativo-1', 'visitado': True},
+    )
+    assert visit.json()['atrativos_visitados_ids'] == ['atrativo-1']
+    assert (
+        client.patch(
+            f'/api/v1/roteiros/{trip_id}/visitas',
+            json={'atrativo_id': 'inexistente', 'visitado': True},
+        ).status_code
+        == 422
+    )
+    history = client.get('/api/v1/roteiros/minhas-viagens').json()['viagens']
+    assert history[0]['atrativos_visitados_ids'] == ['atrativo-1']
+    assert history[0]['parametros']['duracao_dias'] == 3
+    assert client.post('/api/v1/auth/logout').status_code == 204
+    assert client.post('/api/v1/auth/visitor').status_code == 200
+    assert (
+        client.get('/api/v1/roteiros/minhas-viagens').json()['viagens'] == []
+    )
+    assert (
+        client.patch(
+            f'/api/v1/roteiros/{trip_id}/visitas',
+            json={'atrativo_id': 'atrativo-1', 'visitado': False},
+        ).status_code
+        == 404
+    )
+
+
+def test_planejamento_integra_geometria_osrm_no_contrato(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.services.trips as services
+    from app.dependencies import get_http_client
+
+    async def fake_geocode(client, city, state, states):
+        return (-8.0, -34.0, city)
+
+    async def fake_weather(client, lat, lon):
+        return {
+            'temperatura': '20 °C',
+            'sensacao_termica': '20 °C',
+            'umidade': '50%',
+            'vento': '5 km/h',
+            'condicao': 'Céu limpo',
+        }
+
+    async def fake_guide(destination, *, api_key, timeout_seconds, context):
+        assert context['duracao_dias'] == 3
+        assert context['perfis'] == ['cultural']
+        assert context['clima']['temperatura'] == '20 °C'
+        assert context['atrativos']
+        assert context['gastronomia']
+        return 'guia', {'status': 'sucesso', 'fallback_utilizado': False}
+
+    async def mock_http_client():
+        payload = {
+            'code': 'Ok',
+            'routes': [
+                {
+                    'distance': 1000,
+                    'duration': 120,
+                    'geometry': {
+                        'type': 'LineString',
+                        'coordinates': [[-34, -8], [-35, -9]],
+                    },
+                },
+                {
+                    'distance': 1200,
+                    'duration': 180,
+                    'geometry': {
+                        'type': 'LineString',
+                        'coordinates': [[-34, -8], [-34.5, -9]],
+                    },
+                },
+            ],
+        }
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    json={'results': [{'elevation': 10}, {'elevation': 30}]}
+                    if request.method == 'POST'
+                    else payload,
+                )
+            )
+        ) as http_client:
+            yield http_client
+
+    monkeypatch.setattr(services, 'geocode', fake_geocode)
+    monkeypatch.setattr(services, 'get_weather', fake_weather)
+    monkeypatch.setattr(services, 'get_guide_with_diagnostics', fake_guide)
+    app.dependency_overrides[get_http_client] = mock_http_client
+    assert client.post('/api/v1/auth/visitor').status_code == 200
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Salvador',
+            'destino_uf': 'BA',
+            'duracao_dias': 3,
+            'perfis': ['cultural'],
+            'propulsao': 'combustao',
+            'consumo_km_l': 12,
+            'capacidade_tanque_l': 10,
+            'preco_combustivel_l': 6.19,
+            'passageiros': 3,
+        },
+    )
+    assert response.status_code == 200
+    percurso = response.json()['viagem']['percurso']
+    assert percurso['geometria'] == [[-8, -34], [-9, -35]]
+    assert percurso['distancia'] == '1.0 km'
+    assert percurso['tempo'] == '0h 2min de carro'
+    assert len(percurso['alternativas']) == 1
+    alternative = percurso['alternativas'][0]
+    assert alternative['altimetria']['pontos'][-1]['longitude'] == -34.5
+    assert alternative['custos']['custo_propulsao'] == '0.62'
+    assert alternative['custos']['ajuste_relevo']['status'] == 'aplicado'
+    assert (
+        alternative['custos']['ajuste_relevo']['variacao_consumo_percent']
+        == '0.11'
+    )
+    assert percurso['altimetria']['sucesso'] is True
+    assert [p['elevacao_m'] for p in percurso['altimetria']['pontos']] == [
+        10,
+        30,
+    ]
+    assert percurso['autonomia']['sucesso'] is True
+    assert percurso['autonomia']['autonomia_maxima_km'] < 120
+    assert percurso['autonomia']['paradas']
+    assert percurso['autonomia']['paradas'][0]['origem'] == 'projetado'
+    assert (
+        percurso['autonomia']['paradas'][0]['estabelecimento_verificado']
+        is False
+    )
+    assert percurso['custos']['custo_propulsao'] == '0.52'
+    assert percurso['custos']['ajuste_relevo']['status'] == 'aplicado'
+    assert (
+        percurso['custos']['ajuste_relevo']['variacao_consumo_percent']
+        == '0.09'
+    )
+    assert percurso['custos']['total_completo'] is False
+    assert percurso['custos']['custo_pedagios'] is None
+    assert [c['valor'] for c in percurso['custos']['rateio']['cotas']] == [
+        '0.18',
+        '0.17',
+        '0.17',
+    ]
+    assert (
+        response.json()['viagem']['telemetria']['provedores']['open_elevation']
+        == 'disponivel'
+    )
+    assert response.json()['viagem']['parametros']['duracao_dias'] == 3
+    saved = client.get('/api/v1/roteiros/minhas-viagens').json()['viagens'][0]
+    assert saved['parametros']['perfis'] == ['cultural']
+    assert saved['parametros']['consumo_km_l'] == 12
+    assert saved['atrativos_fonte'] == 'catalogo_local'
+    assert saved['atrativos'][0]['id'] == 'atrativo-1'
+    assert any(
+        item['categoria'] == 'gastronomia' for item in saved['atrativos']
+    )
+
+
+def test_parametros_de_planejamento_rejeitam_veiculo_incompativel(
+    client: TestClient,
+) -> None:
+    client.post('/api/v1/auth/visitor')
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'destino_cidade': 'Salvador',
+            'propulsao': 'eletrico',
+            'consumo_km_l': 12,
+            'capacidade_bateria_kwh': 60,
+            'eficiencia_km_kwh': 6,
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_planning_returns_503_when_circuit_breakers_are_unavailable(
+    client: TestClient,
+) -> None:
+    client.post('/api/v1/auth/visitor')
+    breakers = client.app.state.circuit_breakers  # type: ignore[attr-defined]
+    del client.app.state.circuit_breakers  # type: ignore[attr-defined]
+    try:
+        response = client.post(
+            '/api/v1/roteiros/planejar',
+            json={
+                'origem_cidade': 'Recife',
+                'origem_uf': 'PE',
+                'destino_cidade': 'Salvador',
+                'destino_uf': 'BA',
+            },
+        )
+    finally:
+        client.app.state.circuit_breakers = breakers  # type: ignore[attr-defined]
+
+    assert response.status_code == 503
+    assert (
+        response.json()['detail'] == 'Disjuntores de integração indisponíveis.'
+    )
+
+
+def test_planning_endpoint_meets_mocked_latency_target_with_concurrent_stages(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.trips as trip_services
+    from app.schemas.roteiros import PerfilTopografico, StatusAltimetria
+
+    async def delayed_elevation(geometry, client, api_key=''):
+        await asyncio.sleep(0.1)
+        return PerfilTopografico(
+            sucesso=False, status=StatusAltimetria.INDISPONIVEL
+        )
+
+    async def delayed_geocode(client, city, state, states):
+        await asyncio.sleep(0.3)
+        return (-8.0, -34.0, f'{city} - {state}')
+
+    async def delayed_weather(client, latitude, longitude):
+        await asyncio.sleep(0.3)
+        return {'temperatura': '20 °C', 'umidade': '50%', 'vento': '5 km/h'}
+
+    async def delayed_route(
+        client,
+        latitude_origin,
+        longitude_origin,
+        latitude_destination,
+        longitude_destination,
+    ):
+        await asyncio.sleep(0.3)
+        return {
+            'distancia': '100 km',
+            'tempo': '2h',
+            'modal': 'carro',
+            'status': 'disponivel',
+            'motivo': None,
+            'geometria': [[-8.0, -34.0], [-9.0, -35.0]],
+            'alternativas': [],
+        }
+
+    async def successful_guide(destination, *, api_key, timeout_seconds):
+        return 'guia válido', {
+            'status': 'sucesso',
+            'modelo': 'gemini-3.6-flash',
+            'fallback_utilizado': False,
+        }
+
+    monkeypatch.setattr(trip_services, 'geocode', delayed_geocode)
+    monkeypatch.setattr(trip_services, 'get_weather', delayed_weather)
+    monkeypatch.setattr(trip_services, 'get_route', delayed_route)
+    monkeypatch.setattr(
+        trip_services, 'obter_perfil_topografico', delayed_elevation
+    )
+    monkeypatch.setattr(
+        trip_services,
+        'get_guide_with_diagnostics',
+        successful_guide,
+    )
+    client.post('/api/v1/auth/visitor')
+
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Salvador',
+            'destino_uf': 'BA',
+        },
+    )
+
+    assert response.status_code == 200
+    assert float(response.headers['X-Process-Time'].removesuffix('ms')) < 1000
+    durations = response.json()['viagem']['telemetria']['duracoes_etapas_ms']
+    assert (
+        0
+        <= durations['processamento_interno_ms']
+        < durations['total_servicos_ms']
+    )
+    saved = client.get('/api/v1/roteiros/minhas-viagens').json()['viagens'][0]
+    assert saved['telemetria']['duracoes_etapas_ms'] == durations
+    percurso = response.json()['viagem']['percurso']
+    assert percurso.pop('altimetria')['sucesso'] is False
+    assert percurso == {
+        'distancia': '100 km',
+        'tempo': '2h',
+        'modal': 'carro',
+        'status': 'disponivel',
+        'motivo': None,
+        'geometria': [[-8.0, -34.0], [-9.0, -35.0]],
+        'alternativas': [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_client_disconnect_cancels_planning_before_persistence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routers import trips as trips_router
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    incoming_messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def receive() -> dict[str, Any]:
+        return await incoming_messages.get()
+
+    scope = {
+        'type': 'http',
+        'asgi': {'version': '3.0'},
+        'http_version': '1.1',
+        'method': 'POST',
+        'scheme': 'http',
+        'path': '/api/v1/roteiros/planejar',
+        'raw_path': b'/api/v1/roteiros/planejar',
+        'query_string': b'',
+        'headers': [],
+        'client': ('testclient', 123),
+        'server': ('testserver', 80),
+        'session': {},
+    }
+    request = Request(scope, receive)
+
+    async def blocked_plan_trip(form, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(trips_router, 'plan_trip', blocked_plan_trip)
+    background = BackgroundTasks()
+    payload = TripCreateRequest(
+        origem_cidade='Recife',
+        origem_uf='PE',
+        destino_cidade='Salvador',
+        destino_uf='BA',
+    )
+    breakers = {
+        'weather': CircuitBreaker('weather'),
+        'guide': CircuitBreaker('guide'),
+    }
+    async with httpx.AsyncClient() as client:
+        planning = asyncio.create_task(
+            trips_router.create_trip(
+                payload,
+                request=request,
+                background_tasks=background,
+                user=authenticated_account(10),
+                client=client,
+                session_factory=cast(Any, object()),
+                circuit_breakers=breakers,
+                settings=get_settings(),
+            )
+        )
+        await started.wait()
+        await incoming_messages.put({'type': 'http.disconnect'})
+        with pytest.raises(asyncio.CancelledError):
+            await planning
+
+    assert cancelled.is_set()
+    assert background.tasks == []
+    assert not trips_router._active_requests
+
+
+@pytest.mark.asyncio
+async def test_client_disconnect_through_asgi_middleware_cancels_planning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.dependencies import (
+        get_circuit_breakers,
+        get_http_client,
+    )
+    from app.routers import trips as trips_router
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    incoming_messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    sent_messages: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return await incoming_messages.get()
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent_messages.append(dict(message))
+
+    async def blocked_plan_trip(form, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(trips_router, 'plan_trip', blocked_plan_trip)
+    breakers = {
+        'weather': CircuitBreaker('weather'),
+        'guide': CircuitBreaker('guide'),
+    }
+    original_overrides = app.dependency_overrides.copy()
+    app.dependency_overrides[get_current_account] = lambda: (
+        authenticated_account(11)
+    )
+    app.dependency_overrides[get_http_client] = lambda: object()
+    app.dependency_overrides[get_session_factory] = lambda: object()
+    app.dependency_overrides[get_circuit_breakers] = lambda: breakers
+    scope = {
+        'type': 'http',
+        'asgi': {'version': '3.0'},
+        'http_version': '1.1',
+        'method': 'POST',
+        'scheme': 'http',
+        'path': '/api/v1/roteiros/planejar',
+        'raw_path': b'/api/v1/roteiros/planejar',
+        'query_string': b'',
+        'headers': [(b'content-type', b'application/json')],
+        'client': ('testclient', 123),
+        'server': ('testserver', 80),
+        'root_path': '',
+    }
+    body = (
+        b'{"origem_cidade":"Recife","origem_uf":"PE",'
+        b'"destino_cidade":"Salvador","destino_uf":"BA"}'
+    )
+    await incoming_messages.put({
+        'type': 'http.request',
+        'body': body,
+        'more_body': False,
+    })
+    application = asyncio.create_task(app(scope, receive, send))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await incoming_messages.put({'type': 'http.disconnect'})
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(application), timeout=1)
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(original_overrides)
+        if not application.done():
+            application.cancel()
+            await asyncio.gather(application, return_exceptions=True)
+
+    assert cancelled.is_set()
+    assert sent_messages == []
+    assert not trips_router._active_requests
+
+
+@pytest.mark.asyncio
+async def test_external_route_cancellation_cleans_planning_and_disconnect_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routers import trips as trips_router
+
+    started = asyncio.Event()
+    planning_cancelled = asyncio.Event()
+    observer_finished = asyncio.Event()
+    incoming_messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def receive() -> dict[str, Any]:
+        return await incoming_messages.get()
+
+    original_wait_for_disconnect = trips_router._wait_for_disconnect
+
+    async def tracked_wait_for_disconnect(request: Request) -> None:
+        try:
+            await original_wait_for_disconnect(request)
+        finally:
+            observer_finished.set()
+
+    async def blocked_plan_trip(form, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            planning_cancelled.set()
+
+    monkeypatch.setattr(
+        trips_router, '_wait_for_disconnect', tracked_wait_for_disconnect
+    )
+    monkeypatch.setattr(trips_router, 'plan_trip', blocked_plan_trip)
+    scope = {
+        'type': 'http',
+        'asgi': {'version': '3.0'},
+        'http_version': '1.1',
+        'method': 'POST',
+        'scheme': 'http',
+        'path': '/api/v1/roteiros/planejar',
+        'raw_path': b'/api/v1/roteiros/planejar',
+        'query_string': b'',
+        'headers': [],
+        'client': ('testclient', 123),
+        'server': ('testserver', 80),
+        'session': {},
+    }
+    request = Request(scope, receive)
+    payload = TripCreateRequest(
+        origem_cidade='Recife',
+        origem_uf='PE',
+        destino_cidade='Salvador',
+        destino_uf='BA',
+    )
+    breakers = {
+        'weather': CircuitBreaker('weather'),
+        'guide': CircuitBreaker('guide'),
+    }
+    async with httpx.AsyncClient() as client:
+        endpoint = asyncio.create_task(
+            trips_router.create_trip(
+                payload,
+                request=request,
+                background_tasks=BackgroundTasks(),
+                user=authenticated_account(12),
+                client=client,
+                session_factory=cast(Any, object()),
+                circuit_breakers=breakers,
+                settings=get_settings(),
+            )
+        )
+        await asyncio.wait_for(started.wait(), timeout=1)
+        endpoint.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await endpoint
+
+    assert planning_cancelled.is_set()
+    assert observer_finished.is_set()
+    assert not trips_router._active_requests
+
+
+def test_plan_trip_empty_city_returns_validation_error(
+    client: TestClient,
+) -> None:
+    client.post('/api/v1/auth/visitor')
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': ' ',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Salvador',
+            'destino_uf': 'BA',
+        },
+    )
+    assert response.status_code == 422
+    detalhes = response.json()['detail']
+    assert isinstance(detalhes, list)
+    assert any(
+        item.get('loc') == ['body', 'origem_cidade'] for item in detalhes
+    )
+
+
+def test_plan_trip_rejects_unknown_uf(client: TestClient) -> None:
+    client.post('/api/v1/auth/visitor')
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'ZZ',
+            'destino_cidade': 'Salvador',
+            'destino_uf': 'BA',
+        },
+    )
+    assert response.status_code == 422
+    detalhes = response.json()['detail']
+    assert isinstance(detalhes, list)
+    assert any(item.get('loc') == ['body', 'origem_uf'] for item in detalhes)
+
+
+def test_plan_trip_normalizes_uf_case_and_spacing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.routers.trips as trips_router
+
+    capturado: dict[str, Any] = {}
+
+    async def fake_plan_trip(form, **kwargs):
+        capturado.update(form)
+        return {
+            'id': 'trip-uf',
+            'origem': form['origem_cidade'],
+            'destino': form['destino_cidade'],
+        }
+
+    monkeypatch.setattr(trips_router, 'plan_trip', fake_plan_trip)
+    client.post('/api/v1/auth/visitor')
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'pe',
+            'destino_cidade': 'Salvador',
+            'destino_uf': ' ba ',
+        },
+    )
+    assert response.status_code == 200
+    assert capturado['origem_uf'] == 'PE'
+    assert capturado['destino_uf'] == 'BA'
+
+
+def test_duplicate_trip_planning_returns_conflict(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.routers.trips as trips_router
+
+    async def fake_plan_trip(form, **kwargs):
+        return {
+            'id': 'trip-duplicate',
+            'origem': form['origem_cidade'],
+            'destino': form['destino_cidade'],
+        }
+
+    monkeypatch.setattr(trips_router, 'plan_trip', fake_plan_trip)
+    client.post('/api/v1/auth/visitor')
+    payload = {
+        'origem_cidade': 'Cidade-X',
+        'origem_uf': 'PE',
+        'destino_cidade': 'Cidade-Y',
+        'destino_uf': 'BA',
+    }
+    assert (
+        client.post('/api/v1/roteiros/planejar', json=payload).status_code
+        == 200
+    )
+    duplicate = client.post('/api/v1/roteiros/planejar', json=payload)
+    assert duplicate.status_code == 409

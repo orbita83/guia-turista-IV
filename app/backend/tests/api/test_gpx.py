@@ -3,10 +3,8 @@ from xml.etree import ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.storage import TripStorage
-from app.dependencies import get_session_factory, get_storage
-from app.main import app
 from app.services.gpx import GPX_NAMESPACE, generate_gpx
+from tests.conftest import seed_trip
 
 
 def sample_trip() -> dict:
@@ -95,57 +93,44 @@ def test_generate_gpx_rejects_missing_or_invalid_geometry(
         generate_gpx(trip)
 
 
+@pytest.mark.usefixtures('fake_google')
 def test_gpx_endpoint_enforces_session_and_user_ownership(
-    tmp_path, monkeypatch, db_session_factory
+    client: TestClient, db_session_factory
 ) -> None:
-    from app.routers import auth
+    bob_id = client.post(
+        '/api/v1/auth/google', json={'credential': 'bob'}
+    ).json()['usuario']['id']
+    bob_trip = seed_trip(db_session_factory, bob_id, sample_trip())
+    client.cookies.clear()
 
-    storage = TripStorage(tmp_path / 'trips.json')
+    alice_id = client.post(
+        '/api/v1/auth/google', json={'credential': 'alice'}
+    ).json()['usuario']['id']
+    trip_id = seed_trip(db_session_factory, alice_id, sample_trip())['id']
+    client.cookies.clear()
+    assert (
+        client.get(f'/api/v1/roteiros/{trip_id}/exportar/gpx').status_code
+        == 401
+    )
+    client.post('/api/v1/auth/google', json={'credential': 'alice'})
 
-    async def verify(_client, credential, *, google_client_id):
-        return {'sub': credential, 'name': credential}
-
-    monkeypatch.setattr(auth, 'verify_google_token', verify)
-    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
-    app.dependency_overrides[get_storage] = lambda: storage
-    try:
-        with TestClient(app) as client:
-            app.state.trip_storage = storage
-            bob_id = client.post(
-                '/api/v1/auth/google', json={'credential': 'bob'}
-            ).json()['usuario']['id']
-            storage.add_for_user(
-                bob_id, {**sample_trip(), 'id': 'bob-trip'}, {'tipo': 'google'}
-            )
-            client.cookies.clear()
-
-            assert (
-                client.get('/api/v1/roteiros/trip-1/exportar/gpx').status_code
-                == 401
-            )
-            alice_id = client.post(
-                '/api/v1/auth/google', json={'credential': 'alice'}
-            ).json()['usuario']['id']
-            storage.add_for_user(alice_id, sample_trip(), {'tipo': 'google'})
-
-            response = client.get('/api/v1/roteiros/trip-1/exportar/gpx')
-            assert response.status_code == 200
-            assert response.headers['content-type'].startswith(
-                'application/gpx+xml'
-            )
-            assert response.headers['content-disposition'].endswith(
-                '"rota-trip-1.gpx"'
-            )
-            assert (
-                client.get(
-                    '/api/v1/roteiros/bob-trip/exportar/gpx'
-                ).status_code
-                == 404
-            )
-            alternative = client.get(
-                '/api/v1/roteiros/trip-1/exportar/gpx?alternative=0'
-            )
-            assert alternative.status_code == 200
-            assert b'lat="-8.1" lon="-35.0"' in alternative.content
-    finally:
-        app.dependency_overrides.clear()
+    response = client.get(f'/api/v1/roteiros/{trip_id}/exportar/gpx')
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('application/gpx+xml')
+    assert response.headers['content-disposition'].endswith(
+        f'"rota-{trip_id}.gpx"'
+    )
+    assert (
+        client.get(
+            f'/api/v1/roteiros/{bob_trip["id"]}/exportar/gpx'
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get('/api/v1/roteiros/trip-1/exportar/gpx').status_code == 404
+    )
+    alternative = client.get(
+        f'/api/v1/roteiros/{trip_id}/exportar/gpx?alternative=0'
+    )
+    assert alternative.status_code == 200
+    assert b'lat="-8.1" lon="-35.0"' in alternative.content

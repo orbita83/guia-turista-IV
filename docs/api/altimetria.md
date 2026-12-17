@@ -130,11 +130,11 @@ O perfil salvo em uma viagem registra o resultado daquela consulta. Uma viagem a
 Em `app/backend`:
 
 ```powershell
-uv run pytest tests/test_altimetria_service.py -v
+uv run pytest tests/services/test_altimetria_service.py -v
 ```
 
 Verificação estática de conformidade e linting:
 
 ```powershell
-uv run ruff check app/schemas/roteiros.py app/services/altimetria_service.py tests/test_altimetria_service.py
+uv run ruff check app/schemas/roteiros.py app/services/altimetria_service.py tests/services/test_altimetria_service.py
 ```

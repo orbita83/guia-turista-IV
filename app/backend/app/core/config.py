@@ -1,5 +1,4 @@
 import json
-import shutil
 from functools import lru_cache
 from pathlib import Path, PurePath
 from typing import Literal
@@ -48,34 +47,9 @@ class Settings(BaseSettings):
     database_url: str = (
         'postgresql+psycopg://guia:guia@localhost:5433/guia_turista'
     )
-    trips_file: Path = BACKEND_ROOT / 'static' / 'data' / 'viagens.json'
-    legacy_trips_file: Path = (
-        REPOSITORY_ROOT / 'static' / 'data' / 'viagens.json'
-    )
     states_file: Path = (
         BACKEND_ROOT / 'static' / 'data' / 'estados_brasil.json'
     )
-
-    def migrate_legacy_trips_file(self) -> None:
-        """Copy the monolith history once, preserving its original file as backup."""
-        if self.trips_file.exists() or not self.legacy_trips_file.exists():
-            return
-        try:
-            data = json.loads(
-                self.legacy_trips_file.read_text(encoding='utf-8')
-            )
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(
-                'O arquivo legado de viagens não pôde ser lido.'
-            ) from exc
-        if not isinstance(data, dict) or not isinstance(
-            data.get('usuarios', {}), dict
-        ):
-            raise TypeError(
-                'O arquivo legado de viagens tem estrutura inválida.'
-            )
-        self.trips_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(self.legacy_trips_file, self.trips_file)
 
     @field_validator('database_url', mode='before')
     @classmethod

@@ -6,7 +6,6 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import main
 from app.core.circuit_breaker import CircuitState
@@ -27,15 +26,9 @@ async def test_readyz_rejects_uninitialized_resources() -> None:
     assert response.status_code == 503
 
 
-def test_readyz_accepts_initialized_resources(
-    db_session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
-    try:
-        with TestClient(app) as client:
-            response = client.get('/readyz')
-    finally:
-        app.dependency_overrides.clear()
+def test_readyz_accepts_initialized_resources(client: TestClient) -> None:
+    response = client.get('/readyz')
+
     assert response.status_code == HTTPStatus.OK
     assert response.json() == {'status': 'ready'}
 
@@ -135,14 +128,14 @@ def test_http_client_is_closed_when_startup_fails(
             super().__init__(*args, **kwargs)
             created.append(self)
 
-    def broken_storage(*args, **kwargs):
-        raise RuntimeError('storage indisponível')
+    def broken_breakers() -> dict:
+        raise RuntimeError('disjuntores indisponíveis')
 
     monkeypatch.setattr(main.httpx, 'AsyncClient', SpyClient)
-    monkeypatch.setattr(main, 'TripStorage', broken_storage)
+    monkeypatch.setattr(main, 'build_circuit_breakers', broken_breakers)
 
     with (
-        pytest.raises(RuntimeError, match='storage indisponível'),
+        pytest.raises(RuntimeError, match='disjuntores indisponíveis'),
         TestClient(app),
     ):
         pass
