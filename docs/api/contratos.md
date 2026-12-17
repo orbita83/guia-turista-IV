@@ -336,6 +336,24 @@ mensagem geral segura; essa leitura não altera o contrato do servidor.
 | `GET /circuits` | `{ circuit_breakers: [...] }` | diagnóstico dos circuitos |
 | `GET /docs`, `GET /redoc` | OpenAPI interativo | executável |
 
+### Documentação interativa
+
+O `/docs` (Swagger) e o `/redoc` mostram todas as rotas, com resumo em português,
+erros possíveis e exemplos nos corpos de entrada. Para usar uma rota com cadeado
+pelo `/docs`:
+
+1. Crie a conta em `POST /api/v1/usuarios/` (o exemplo já vem preenchido).
+2. Clique em **Authorize** e informe o e-mail no campo `username` e a senha. O
+   Swagger chama `POST /api/v1/auth/token` e passa a enviar o Bearer.
+3. Chame `POST /api/v1/roteiros/planejar`, `GET /api/v1/roteiros/minhas-viagens`
+   e `DELETE /api/v1/roteiros/{trip_id}`.
+
+O OpenAPI não representa eventos SSE. A descrição de `POST /api/v1/roteiros/stream-guia`
+lista os eventos, e o Swagger mostra a resposta inteira só no fim; para acompanhar
+os eventos chegando, use `curl -N`. O teste `tests/api/test_openapi.py` garante que
+toda rota tem resumo e tag, que rota protegida declara 401 e que os exemplos de
+entrada são aceitos.
+
 ### Conta com e-mail e senha e JWT
 
 Autenticação unificada por PostgreSQL e JWT (issues #27 e #29). Todas as rotas autenticadas — `/usuarios/*`, `/roteiros/*`, `/operacao/telemetria` e `/auth/session` — aceitam JWT por header `Authorization: Bearer` ou pelo cookie `guia_access_token`.
