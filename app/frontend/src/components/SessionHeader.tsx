@@ -111,13 +111,15 @@ export function SessionHeader({
                       <span className="account-status">
                         {usuario.tipo === 'google'
                           ? '🔒 Conta Google Conectada'
-                          : '👤 Modo Visitante'}
+                          : usuario.tipo === 'local'
+                            ? '🔑 Conta com E-mail'
+                            : '👤 Modo Visitante'}
                       </span>
                     </div>
                   </div>
                   <div className="account-menu-section">
                     <h2>Alternar modo de navegação</h2>
-                    {usuario.tipo === 'google' ? (
+                    {usuario.tipo === 'google' || usuario.tipo === 'local' ? (
                       <button
                         type="button"
                         className="account-switch"
@@ -158,7 +160,9 @@ export function SessionHeader({
                       🚪{' '}
                       {usuario.tipo === 'google'
                         ? 'Sair da Conta Google'
-                        : 'Sair do Modo Visitante'}
+                        : usuario.tipo === 'local'
+                          ? 'Sair da Conta'
+                          : 'Sair do Modo Visitante'}
                     </button>
                   </div>
                 </div>

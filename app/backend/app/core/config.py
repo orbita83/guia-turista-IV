@@ -1,13 +1,22 @@
 import json
 import shutil
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Literal
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
+
+def find_repository_root(module_file: PurePath) -> Path:
+    """Devolve a raiz do monorepo, ou a do backend quando isolado na imagem."""
+    backend_root = Path(module_file.parents[2])
+    if backend_root.name == 'backend' and backend_root.parent.name == 'app':
+        return backend_root.parents[1]
+    return backend_root
+
+
+REPOSITORY_ROOT = find_repository_root(Path(__file__).resolve())
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 

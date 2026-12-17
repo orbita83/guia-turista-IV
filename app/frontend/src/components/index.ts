@@ -1,4 +1,5 @@
 export { AppHeader, LoginCard, UserBar } from './Header';
+export { LocalAuthForm } from './LocalAuthForm';
 export { HistoricoViagens, ViagemCard } from './HistoricoViagens';
 export { MapaRota } from './MapaRota';
 export { RoteiroForm } from './RoteiroForm';

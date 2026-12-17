@@ -196,4 +196,86 @@ describe('App', () => {
       screen.queryByRole('region', { name: 'Telemetria e desempenho' }),
     ).not.toBeInTheDocument();
   });
+
+  it('permite entrar com e-mail e senha e retorna à entrada ao receber 401', async () => {
+    const user = userEvent.setup();
+    let loggedIn = false;
+    let expireNextTripsCall = false;
+    const localUser = {
+      id: 'local-42',
+      nome: 'Ana Silva',
+      email: 'ana@example.com',
+      foto: '',
+      tipo: 'local',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/auth/session')) {
+          return Response.json({
+            usuario: loggedIn ? localUser : null,
+            google_client_id: '',
+            ufs: ['PE'],
+          });
+        }
+        if (url.endsWith('/auth/token') && init?.method === 'POST') {
+          expect(init.credentials).toBe('include');
+          expect(init.body).toBeInstanceOf(URLSearchParams);
+          loggedIn = true;
+          return Response.json({
+            access_token: 'jwt-cookie-only',
+            token_type: 'bearer',
+            expires_in: 1800,
+          });
+        }
+        if (url.endsWith('/roteiros/minhas-viagens')) {
+          if (expireNextTripsCall) {
+            return Response.json({ detail: 'Token expirado' }, { status: 401 });
+          }
+          return Response.json({ viagens: [] });
+        }
+        if (url.endsWith('/roteiros/planejar')) {
+          return Response.json({ detail: 'Token expirado' }, { status: 401 });
+        }
+        if (url.endsWith('/healthz')) return Response.json({ status: 'ok' });
+        if (url.endsWith('/operacao/telemetria')) {
+          return Response.json({ uptime_seconds: 15, total_roteiros_persistidos: 0 });
+        }
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByRole('button', { name: 'Entrar com e-mail' });
+
+    await user.type(screen.getByLabelText('E-mail'), 'ana@example.com');
+    await user.type(screen.getByLabelText('Senha'), 'segredo123');
+    await user.click(screen.getByRole('button', { name: 'Entrar com e-mail' }));
+
+    await screen.findByRole('heading', { name: 'Planejador de Viagens' });
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+
+    await user.click(screen.getByRole('button', { name: 'Ana' }));
+    expect(screen.getByText('🔑 Conta com E-mail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '🚪 Sair da Conta' })).toBeInTheDocument();
+
+    expireNextTripsCall = true;
+    await user.type(screen.getByLabelText('Cidade de origem'), 'Recife');
+    await user.selectOptions(screen.getByLabelText('UF de origem'), 'PE');
+    await user.type(screen.getByLabelText('Cidade de destino'), 'Olinda');
+    await user.selectOptions(screen.getByLabelText('UF de destino'), 'PE');
+    await user.click(screen.getByRole('button', { name: /Cultural/i }));
+    await user.click(screen.getByText(/Personalizar parâmetros/i));
+    await user.type(screen.getByLabelText('Preço por litro'), '6.10');
+    await user.click(screen.getByRole('button', { name: /Planejar viagem/i }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Autenticação Necessária' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Sua sessão expirou/)).toBeInTheDocument();
+  });
 });

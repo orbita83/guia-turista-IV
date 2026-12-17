@@ -2,10 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import {
   ApiContractError,
+  ApiError,
   atualizarVisitaAtrativo,
+  cadastrarUsuario,
   criarViagem,
+  entrarComSenha,
   listarViagens,
   parseTrip,
+  renovarSessao,
   verificarSaudeApi,
   obterTelemetriaOperacional,
   carregarSessao,
@@ -471,5 +475,144 @@ describe('histórico na fronteira HTTP', () => {
     );
 
     await expect(listarViagens()).rejects.toBeInstanceOf(ApiContractError);
+  });
+});
+
+describe('autenticação com e-mail, senha e renovação', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('cadastra usuário enviando JSON com credenciais e trata 409 e 422', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          { id: '42', nome: 'Ana Silva', email: 'ana@example.com', tipo: 'local' },
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json({ detail: 'E-mail já cadastrado' }, { status: 409 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            detail: [
+              { loc: ['body', 'nome'], msg: 'Nome obrigatório' },
+              { loc: ['body', 'email'], msg: 'E-mail inválido' },
+              { loc: ['body', 'senha'], msg: 'Senha curta' },
+            ],
+          },
+          { status: 422 },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const user = await cadastrarUsuario({
+      nome: ' Ana Silva ',
+      email: ' ana@example.com ',
+      senha: 'segredo-seguro',
+    });
+    expect(user).toEqual({
+      id: '42',
+      nome: 'Ana Silva',
+      email: 'ana@example.com',
+      foto: '',
+      tipo: 'local',
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v1\/usuarios\/$/);
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+    expect(typeof init.body).toBe('string');
+    expect(JSON.parse(init.body as string)).toEqual({
+      nome: 'Ana Silva',
+      email: 'ana@example.com',
+      senha: 'segredo-seguro',
+    });
+
+    await expect(
+      cadastrarUsuario({ nome: 'Ana', email: 'ana@example.com', senha: 'segredo-seguro' }),
+    ).rejects.toMatchObject({ status: 409, message: 'E-mail já cadastrado' });
+
+    await expect(cadastrarUsuario({ nome: '', email: 'x', senha: '123' })).rejects.toMatchObject({
+      status: 422,
+      fieldErrors: {
+        nome: 'Nome obrigatório',
+        email: 'E-mail inválido',
+        senha: 'Senha curta',
+      },
+    });
+  });
+
+  it('entra com formulário URL-encoded, descarta access_token e trata 401', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          access_token: 'jwt-segredo-nunca-armazenar',
+          token_type: 'bearer',
+          expires_in: 1800,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ detail: 'E-mail ou senha inválidos' }, { status: 401 }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const tokenMeta = await entrarComSenha({
+      email: ' ana@example.com ',
+      senha: 'segredo-seguro',
+    });
+    expect(tokenMeta).toEqual({ expiresInSeconds: 1800 });
+    expect(tokenMeta).not.toHaveProperty('access_token');
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v1\/auth\/token$/);
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/x-www-form-urlencoded');
+    expect(init.body).toBeInstanceOf(URLSearchParams);
+    expect((init.body as URLSearchParams).get('username')).toBe('ana@example.com');
+    expect((init.body as URLSearchParams).get('password')).toBe('segredo-seguro');
+
+    await expect(
+      entrarComSenha({ email: 'ana@example.com', senha: 'errada' }),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('renova sessão com cookie, valida contrato e propaga 401', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          access_token: 'novo-jwt',
+          token_type: 'bearer',
+          expires_in: 900,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ access_token: 'x', token_type: 'bearer', expires_in: 0 }),
+      )
+      .mockResolvedValueOnce(Response.json({ detail: 'Token expirado' }, { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const refreshed = await renovarSessao();
+    expect(refreshed).toEqual({ expiresInSeconds: 900 });
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v1\/auth\/refresh_token$/);
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('include');
+
+    await expect(renovarSessao()).rejects.toBeInstanceOf(ApiContractError);
+    await expect(renovarSessao()).rejects.toMatchObject({ status: 401 });
   });
 });
