@@ -12,6 +12,7 @@ import {
   obterTelemetriaOperacional,
   type SessionResponse,
 } from '../services/api';
+import { clearSavedGoogleUser } from '../services/savedGoogleUser';
 import { obterCoordenadasNavegador, obterSugestoesDestino } from '../services/geolocation';
 import {
   copyRequestId,
@@ -28,6 +29,7 @@ import type {
   SuggestionStatus,
   TelemetryPanelState,
   TelemetrySnapshot,
+  Usuario,
   Viagem,
   StreamTelemetryUpdate,
 } from '../types/domain';
@@ -138,6 +140,10 @@ function applyVisitChanges(ids: string[], changes: Record<string, boolean> = {})
   return [...result];
 }
 
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 export function useViagem() {
   const connectivity = useConnectivity();
   const networkStatus = connectivity.state;
@@ -187,6 +193,7 @@ export function useViagem() {
   const deletingRef = useRef(new Set<string>());
   const mountedRef = useRef(true);
   const persistenceRef = useRef<Record<string, PersistenceStatus>>({});
+  const activeUserRef = useRef<Usuario | null>(null);
 
   const updatePersistence = useCallback(
     (update: (current: Record<string, PersistenceStatus>) => Record<string, PersistenceStatus>) => {
@@ -197,12 +204,49 @@ export function useViagem() {
     [],
   );
 
+  const resetSessionUiState = useCallback(() => {
+    planningController.current?.abort();
+    planningController.current = null;
+    attemptSequence.current += 1;
+    sessionGeneration.current += 1;
+    activeUserRef.current = null;
+    setTelemetryState({ kind: 'hidden' });
+    setIsSubmitting(false);
+    deletingRef.current.clear();
+    setDeletingIds([]);
+    setPendingRoute(null);
+    resetSelectedTrip();
+    setHistoryStatus('loading');
+    setSugestoes([]);
+    setSuggestionStatus('idle');
+    setHistoryError(undefined);
+    updatePersistence(() => ({}));
+    setData((current) => ({
+      ...EMPTY_DATA,
+      google_client_id: current.google_client_id,
+      ufs: current.ufs,
+    }));
+  }, [resetSelectedTrip, updatePersistence]);
+
+  const handleUnauthorized = useCallback(() => {
+    if (!activeUserRef.current) return;
+    resetSessionUiState();
+    clearSavedGoogleUser();
+    setOperationalTelemetry(null);
+    setOperationalError(null);
+    setApiHealthStatus('checking');
+    setHistoryStatus('ready');
+    setSessionLoading(false);
+    addToast('Sua sessão expirou. Entre novamente para continuar.', 'erro');
+  }, [addToast, resetSessionUiState]);
+
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       const generation = sessionGeneration.current;
       const session = await carregarSessao(signal);
       if (generation !== sessionGeneration.current) return;
 
+      activeUserRef.current = session.usuario;
       const base: AppData = {
         ...session,
         ufs: session.ufs.length > 0 ? session.ufs : [...UFS_BRASIL],
@@ -234,11 +278,15 @@ export function useViagem() {
       } catch (error: unknown) {
         if (error instanceof DOMException && error.name === 'AbortError') return;
         if (generation !== sessionGeneration.current) return;
+        if (isUnauthorized(error)) {
+          handleUnauthorized();
+          return;
+        }
         setHistoryStatus(networkStatus === 'offline' ? 'offline' : 'error');
         setHistoryError('Não foi possível atualizar o histórico. Tente novamente.');
       }
     },
-    [networkStatus],
+    [handleUnauthorized, networkStatus],
   );
 
   useEffect(() => {
@@ -286,6 +334,10 @@ export function useViagem() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        if (isUnauthorized(error)) {
+          handleUnauthorized();
+          return;
+        }
         const code = error instanceof Error ? error.message.match(/HTTP (\d{3})/)?.[1] : undefined;
         setOperationalError(
           code
@@ -301,7 +353,7 @@ export function useViagem() {
         if (!controller.signal.aborted) setApiHealthStatus('unavailable');
       });
     return () => controller.abort();
-  }, [data.usuario?.id, networkStatus]);
+  }, [data.usuario?.id, handleUnauthorized, networkStatus]);
 
   useEffect(() => {
     const saved = readSavedVisitas(data.usuario?.id);
@@ -342,28 +394,23 @@ export function useViagem() {
     }
   }, [data.usuario?.id, data.viagens]);
 
+  const finalizeSession = useCallback(async (): Promise<boolean> => {
+    resetSessionUiState();
+    setSessionLoading(true);
+    try {
+      await reload();
+      return true;
+    } catch {
+      addToast('Não foi possível atualizar a sessão. Tente novamente.');
+      return false;
+    } finally {
+      setSessionLoading(false);
+    }
+  }, [addToast, reload, resetSessionUiState]);
+
   const runSessionAction = useCallback(
     async (action: () => Promise<unknown>): Promise<boolean> => {
-      planningController.current?.abort();
-      planningController.current = null;
-      attemptSequence.current += 1;
-      sessionGeneration.current += 1;
-      setTelemetryState({ kind: 'hidden' });
-      setIsSubmitting(false);
-      deletingRef.current.clear();
-      setDeletingIds([]);
-      setPendingRoute(null);
-      resetSelectedTrip();
-      setHistoryStatus('loading');
-      setSugestoes([]);
-      setSuggestionStatus('idle');
-      setHistoryError(undefined);
-      updatePersistence(() => ({}));
-      setData((current) => ({
-        ...EMPTY_DATA,
-        google_client_id: current.google_client_id,
-        ufs: current.ufs,
-      }));
+      resetSessionUiState();
       setSessionLoading(true);
       try {
         await action();
@@ -381,13 +428,16 @@ export function useViagem() {
         setSessionLoading(false);
       }
     },
-    [addToast, reload, resetSelectedTrip, updatePersistence],
+    [addToast, reload, resetSessionUiState],
   );
 
   const auth = useAuth({
     usuario: data.usuario,
     visitorRemainingMs: data.visitor_remaining_ms,
+    tokenExpiresInSeconds: data.token_expires_in,
     runSessionAction,
+    finalizeSession,
+    onSessionExpired: handleUnauthorized,
     addToast,
   });
 
@@ -419,14 +469,18 @@ export function useViagem() {
             return remaining;
           });
           return;
-        } catch {
+        } catch (error: unknown) {
+          if (isUnauthorized(error)) {
+            handleUnauthorized();
+            return;
+          }
           // A próxima tentativa limitada ainda pode confirmar a gravação.
         }
       }
       if (!mountedRef.current || generation !== sessionGeneration.current) return;
       updatePersistence((current) => ({ ...current, [tripId]: 'unavailable' }));
     },
-    [updatePersistence],
+    [handleUnauthorized, updatePersistence],
   );
 
   const submitTrip = useCallback(
@@ -484,11 +538,15 @@ export function useViagem() {
             if (generation === sessionGeneration.current && mountedRef.current)
               setOperationalTelemetry(metrics);
           })
-          .catch(() => {
-            if (generation === sessionGeneration.current && mountedRef.current)
-              setOperationalError(
-                'Falha ao atualizar os indicadores operacionais após o planejamento.',
-              );
+          .catch((error: unknown) => {
+            if (generation !== sessionGeneration.current || !mountedRef.current) return;
+            if (isUnauthorized(error)) {
+              handleUnauthorized();
+              return;
+            }
+            setOperationalError(
+              'Falha ao atualizar os indicadores operacionais após o planejamento.',
+            );
           });
         setActiveTrip(result.viagem);
         setActiveTripForm(form);
@@ -506,6 +564,10 @@ export function useViagem() {
         if (controller.signal.aborted) return;
         if (attemptId !== attemptSequence.current || generation !== sessionGeneration.current)
           return;
+        if (isUnauthorized(error)) {
+          handleUnauthorized();
+          return;
+        }
         setTelemetryState({ kind: 'error', attemptId, route, previous });
         if (error instanceof ApiError && error.status === 422) {
           throw error;
@@ -531,6 +593,7 @@ export function useViagem() {
       data.session_duration_ms,
       networkStatus,
       connectivity,
+      handleUnauthorized,
       reconcilePersistence,
       updatePersistence,
     ],
@@ -580,14 +643,20 @@ export function useViagem() {
             if (generation === sessionGeneration.current && mountedRef.current)
               setOperationalTelemetry(metrics);
           })
-          .catch(() => {
-            if (generation === sessionGeneration.current && mountedRef.current)
-              setOperationalError(
-                'Falha ao atualizar os indicadores operacionais após a exclusão.',
-              );
+          .catch((error: unknown) => {
+            if (generation !== sessionGeneration.current || !mountedRef.current) return;
+            if (isUnauthorized(error)) {
+              handleUnauthorized();
+              return;
+            }
+            setOperationalError('Falha ao atualizar os indicadores operacionais após a exclusão.');
           });
-      } catch {
+      } catch (error: unknown) {
         if (generation === sessionGeneration.current) {
+          if (isUnauthorized(error)) {
+            handleUnauthorized();
+            return;
+          }
           addToast('Não foi possível excluir o roteiro. Tente novamente.');
         }
       } finally {
@@ -597,7 +666,7 @@ export function useViagem() {
         }
       }
     },
-    [addToast, data.usuario?.id, updatePersistence],
+    [addToast, data.usuario?.id, handleUnauthorized, updatePersistence],
   );
 
   const solicitarSugestoesGps = useCallback(async () => {
@@ -709,7 +778,7 @@ export function useViagem() {
           ...current,
           [viagemId]: hasPending ? 'local' : 'confirmed',
         }));
-      } catch {
+      } catch (error: unknown) {
         if (generation !== sessionGeneration.current) return;
         const latest = visitasRef.current[viagemId] ?? [];
         const restoredIds = jaVisitado
@@ -719,6 +788,10 @@ export function useViagem() {
         visitasRef.current = reverted;
         setVisitasPorViagem(reverted);
         saveVisitas(data.usuario?.id, reverted);
+        if (isUnauthorized(error)) {
+          handleUnauthorized();
+          return;
+        }
         setVisitPersistenceByTrip((current) => ({ ...current, [viagemId]: 'error' }));
         addToast('Não foi possível salvar a visita. Tente novamente.');
       } finally {
@@ -752,13 +825,16 @@ export function useViagem() {
               setVisitasPorViagem(reconciled);
               saveVisitas(data.usuario?.id, reconciled);
             }
-          } catch {
+          } catch (error: unknown) {
+            if (isUnauthorized(error)) {
+              handleUnauthorized();
+            }
             // Mantém as confirmações já recebidas até a próxima atualização do histórico.
           }
         }
       }
     },
-    [addToast, data.usuario?.id],
+    [addToast, data.usuario?.id, handleUnauthorized],
   );
 
   const retryLocalVisits = useCallback(
@@ -794,15 +870,19 @@ export function useViagem() {
         }
         setVisitPersistenceByTrip((current) => ({ ...current, [viagemId]: 'confirmed' }));
         addToast('Visitas sincronizadas com o servidor.', 'sucesso');
-      } catch {
+      } catch (error: unknown) {
         if (generation !== sessionGeneration.current) return;
+        if (isUnauthorized(error)) {
+          handleUnauthorized();
+          return;
+        }
         setVisitPersistenceByTrip((current) => ({ ...current, [viagemId]: 'local' }));
         addToast('Ainda não foi possível sincronizar as visitas.');
       } finally {
         if (generation === sessionGeneration.current) syncingVisits.current.delete(viagemId);
       }
     },
-    [addToast, data.usuario?.id],
+    [addToast, data.usuario?.id, handleUnauthorized],
   );
 
   return {
@@ -831,10 +911,13 @@ export function useViagem() {
     connectivity,
     copyTelemetryRequestId: copyRequestId,
     dismissToast,
+    loginWithPassword: auth.loginWithPassword,
+    registerWithPassword: auth.registerWithPassword,
     loginWithGoogle: auth.loginWithGoogle,
     loginAsVisitor: auth.loginAsVisitor,
     restoreGoogleUser: auth.restoreGoogleUser,
     logout: auth.logout,
+    handleUnauthorized,
     solicitarSugestoesGps,
     submitTrip,
     cancelTrip,

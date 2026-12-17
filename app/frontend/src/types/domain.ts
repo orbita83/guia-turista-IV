@@ -1,6 +1,6 @@
 export type AbaViagem = 'visao-geral' | 'mapa' | 'guia';
 
-export type TipoUsuario = 'google' | 'visitante';
+export type TipoUsuario = 'local' | 'google' | 'visitante';
 
 export interface Usuario {
   id: string;
@@ -8,6 +8,21 @@ export interface Usuario {
   email: string;
   foto: string;
   tipo: TipoUsuario;
+}
+
+export interface CadastroLocalPayload {
+  nome: string;
+  email: string;
+  senha: string;
+}
+
+export interface LoginLocalPayload {
+  email: string;
+  senha: string;
+}
+
+export interface TokenMetaResponse {
+  expiresInSeconds: number;
 }
 
 export interface ClimaViagem {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError } from '../services/api';
 import { streamGuiaTuristico } from '../services/streamingGuide';
 import type {
   AtrativoTuristico,
@@ -17,6 +18,7 @@ export interface RoteiroResultProps {
   onToggleVisita?: (atrativoId: string) => void | Promise<void>;
   onRetryVisitas?: () => void | Promise<void>;
   onStreamTelemetry?: (update: StreamTelemetryUpdate) => void;
+  onUnauthorized?: () => void;
 }
 
 type FiltroAtrativo = 'todos' | 'pendentes' | 'visitados' | 'gastronomia';
@@ -121,6 +123,7 @@ export function RoteiroResult({
   onToggleVisita,
   onRetryVisitas,
   onStreamTelemetry,
+  onUnauthorized,
 }: RoteiroResultProps) {
   const idsVisitados = useMemo(
     () => visitasIds ?? visitadosIds ?? viagem.atrativosVisitadosIds ?? [],
@@ -218,6 +221,10 @@ export function RoteiroResult({
         },
         onError: (error) => {
           if (controller.signal.aborted) return;
+          if (error instanceof ApiError && error.status === 401) {
+            onUnauthorized?.();
+            return;
+          }
           setStreamMessage(error.message);
           setStreamStatus('error');
         },

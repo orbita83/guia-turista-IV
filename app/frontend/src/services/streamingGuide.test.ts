@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from './api';
 import { parseGuideEvent, parseSseBlock, streamGuiaTuristico } from './streamingGuide';
 
 describe('streamingGuide service', () => {
@@ -463,6 +464,39 @@ describe('streamingGuide: integridade do protocolo e cancelamento', () => {
     });
     expect(cb.onDone).toHaveBeenCalledWith('Guia existente');
     expect(cb.onError).not.toHaveBeenCalled();
+  });
+
+  it('aceita telemetria SSE de conta local permanente e propaga 401 como ApiError', async () => {
+    const streamText =
+      'event: telemetry\ndata: {"stage":"connected","requestId":"req-local","session":{"userId":"42","displayName":"Ana","kind":"local","persistence":"permanente","sessionStartedAt":"2026-10-28T21:00:00Z","sessionDurationMs":500,"userTripCount":1}}\n\n' +
+      'event: done\ndata: {"done":true}\n\n';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(responder([codificar(streamText)]));
+    const updates: unknown[] = [];
+    await streamGuiaTuristico(
+      { destino: 'Recife' },
+      {
+        onChunk: vi.fn(),
+        onDone: vi.fn(),
+        onError: vi.fn(),
+        onTelemetry: (update) => updates.push(update),
+      },
+    );
+    expect(updates[1]).toMatchObject({
+      session: {
+        userId: '42',
+        displayName: 'Ana',
+        kind: 'local',
+        persistence: 'permanente',
+      },
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('Unauthorized', { status: 401 }),
+    );
+    const cb = callbacks();
+    await streamGuiaTuristico({ destino: 'Recife' }, cb, { fallbackText: 'Contingência' });
+    expect(cb.onError).toHaveBeenCalledWith(expect.any(ApiError));
+    expect((cb.onError.mock.calls[0][0] as ApiError).status).toBe(401);
   });
 
   it('não emite conclusão de um pacote já recebido quando cancelado no primeiro fragmento', async () => {
