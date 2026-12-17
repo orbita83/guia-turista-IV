@@ -33,7 +33,7 @@ from app.core.database import create_engine, create_session_factory
 from app.core.operational import operational_snapshot
 from app.core.storage import TripStorage
 from app.dependencies import CurrentUser, SessionFactoryDep
-from app.routers import auth, streaming, trips
+from app.routers import auth, streaming, tokens, trips, users
 
 REQUEST_ID_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,64}')
 
@@ -154,11 +154,13 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=True,
-    allow_methods=['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allow_headers=['Content-Type', 'X-Request-ID'],
+    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allow_headers=['Authorization', 'Content-Type', 'X-Request-ID'],
     expose_headers=['X-Process-Time', 'X-Request-ID'],
 )
 app.include_router(auth.router)
+app.include_router(tokens.router)
+app.include_router(users.router)
 app.include_router(trips.router)
 app.include_router(streaming.router)
 

@@ -1,5 +1,4 @@
 import json
-import secrets
 import shutil
 from functools import lru_cache
 from pathlib import Path
@@ -19,9 +18,10 @@ class Settings(BaseSettings):
         extra='ignore',
     )
 
-    secret_key: str = Field(
-        default_factory=lambda: secrets.token_urlsafe(48), min_length=32
-    )
+    # Sem valor padrão: sem a chave a API não inicia (SE-02).
+    secret_key: str = Field(min_length=32)
+    algorithm: Literal['HS256'] = 'HS256'
+    access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
     google_client_id: str = '776335673676-dk7od4ljhh43bio4bppf94i8ou0u9v9i.apps.googleusercontent.com'
     gemini_api_key: str = ''
     open_elevation_api_key: str = ''
@@ -111,4 +111,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings()  # type: ignore[call-arg]  # SECRET_KEY vem do ambiente

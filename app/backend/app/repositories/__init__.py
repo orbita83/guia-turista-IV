@@ -1,4 +1,4 @@
-"""Repositórios de acesso ao PostgreSQL."""
+"""Repositories: único ponto de acesso às consultas do banco."""
 
 from app.repositories.trip import TripRepository
 
