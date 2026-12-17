@@ -78,6 +78,41 @@ async def verify_google_token(
     return result
 
 
+class CityNotFoundInStateError(Exception):
+    """Cidade informada não pertence à UF selecionada ou não existe nela."""
+
+    def __init__(self, city: str, state: str) -> None:
+        self.city = city
+        self.state = state
+        super().__init__(
+            f'A cidade "{city}" não foi encontrada na UF {state}.'
+        )
+
+
+def _select_geocode_candidate(
+    candidates: list[dict[str, Any]],
+    clean_city: str,
+    clean_state: str,
+    states: dict[str, str],
+) -> dict[str, Any] | None:
+    if clean_state in states:
+        matched = next(
+            (
+                item
+                for item in candidates
+                if state_abbreviation(
+                    str(item.get('admin1', '')), states=states
+                )
+                == clean_state
+            ),
+            None,
+        )
+        if matched is None:
+            raise CityNotFoundInStateError(clean_city, clean_state)
+        return matched
+    return candidates[0] if candidates else None
+
+
 async def geocode(
     client: httpx.AsyncClient,
     city: str,
@@ -111,33 +146,27 @@ async def geocode(
         data = response.json()
     except httpx.HTTPError, ValueError:
         return (0.0, 0.0, fallback)
-    if not isinstance(data, dict) or not isinstance(data.get('results'), list):
+    if not isinstance(data, dict):
         return (0.0, 0.0, fallback)
-    results = data['results']
+    raw_results = data.get('results')
+    if not isinstance(raw_results, list):
+        if clean_state in states:
+            raise CityNotFoundInStateError(clean_city, clean_state)
+        return (0.0, 0.0, fallback)
     brazil_results = [
         item
-        for item in results
+        for item in raw_results
         if isinstance(item, dict)
         and str(item.get('country_code', '')).upper() == 'BR'
     ]
     candidates = brazil_results or [
-        item for item in results if isinstance(item, dict)
+        item for item in raw_results if isinstance(item, dict)
     ]
-    if not candidates:
+    selected = _select_geocode_candidate(
+        candidates, clean_city, clean_state, states
+    )
+    if selected is None:
         return (0.0, 0.0, fallback)
-    selected = candidates[0]
-    if clean_state in states:
-        selected = next(
-            (
-                item
-                for item in candidates
-                if state_abbreviation(
-                    str(item.get('admin1', '')), states=states
-                )
-                == clean_state
-            ),
-            selected,
-        )
     try:
         latitude = float(selected.get('latitude', 0.0))
         longitude = float(selected.get('longitude', 0.0))
