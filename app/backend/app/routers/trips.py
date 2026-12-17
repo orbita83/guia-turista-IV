@@ -96,11 +96,13 @@ async def _wait_for_disconnect(request: Request) -> None:
 @router.get(
     '/minhas-viagens',
     response_model=TripListResponse,
+    summary='Lista as viagens da conta',
     responses=UNAUTHORIZED_RESPONSE,
 )
 async def get_my_trips(
     user: CurrentUser, service: TripServiceDep
 ) -> TripListResponse:
+    """Lista as viagens salvas pela conta do token."""
     trips = await service.list_trips(user.user.id)
     return TripListResponse(
         viagens=[ViagemLegada.model_validate(trip) for trip in trips]
@@ -110,6 +112,7 @@ async def get_my_trips(
 @router.get(
     '/minhas-viagens/json',
     response_model=TripExportResponse,
+    summary='Exporta as viagens da conta em JSON',
     response_model_exclude_unset=True,
     responses=UNAUTHORIZED_RESPONSE,
 )
@@ -123,12 +126,16 @@ async def get_my_trips_json(
 @router.post(
     '/planejar',
     response_model=TripCreateResponse,
+    summary='Planeja uma viagem',
     responses={
         HTTPStatus.UNAUTHORIZED: {'description': 'Sessão ausente ou expirada'},
         HTTPStatus.CONFLICT: {
             'description': 'Planejamento conflitante em andamento'
         },
         HTTPStatus.BAD_GATEWAY: {'description': 'Falha de serviço externo'},
+        HTTPStatus.SERVICE_UNAVAILABLE: {
+            'description': 'Banco de dados indisponível'
+        },
     },
 )
 async def create_trip(
@@ -141,6 +148,11 @@ async def create_trip(
     circuit_breakers: CircuitBreakersDep,
     settings: SettingsDep,
 ) -> TripCreateResponse:
+    """Calcula rota, custos, clima e atrativos e salva a viagem na conta.
+
+    O mesmo planejamento repetido pela mesma conta em menos de 60 segundos,
+    ou ainda em andamento, responde 409.
+    """
     if session_factory is None:
         raise HTTPException(
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
@@ -235,11 +247,16 @@ async def create_trip(
 @router.delete(
     '/{trip_id}',
     status_code=HTTPStatus.NO_CONTENT,
+    summary='Exclui uma viagem',
     responses=UNAUTHORIZED_RESPONSE,
 )
 async def remove_trip(
     trip_id: TripIdPath, user: CurrentUser, service: TripServiceDep
 ) -> None:
+    """Exclui a viagem da conta.
+
+    Viagem inexistente ou de outra conta também responde 204.
+    """
     parsed_id = parse_trip_id(trip_id)
     # Remover viagem inexistente ou alheia continua respondendo 204.
     if parsed_id is not None:
@@ -249,6 +266,7 @@ async def remove_trip(
 @router.get(
     '/{trip_id}/exportar/gpx',
     response_class=Response,
+    summary='Baixa a rota em GPX',
     responses={
         HTTPStatus.OK: {
             'content': {'application/gpx+xml': {}},
@@ -265,8 +283,15 @@ async def export_trip_gpx(
     trip_id: TripIdPath,
     user: CurrentUser,
     service: TripServiceDep,
-    alternative: Annotated[int, Query(ge=-1)] = -1,
+    alternative: Annotated[
+        int,
+        Query(
+            ge=-1,
+            description='Índice da rota alternativa; -1 exporta a principal',
+        ),
+    ] = -1,
 ) -> Response:
+    """Gera um arquivo GPX 1.1 da rota, para abrir em apps de navegação."""
     trip = await service.get_trip(user.user.id, _trip_id_or_404(trip_id))
     if trip is None:
         raise HTTPException(
@@ -291,6 +316,7 @@ async def export_trip_gpx(
 @router.patch(
     '/{trip_id}/visitas',
     response_model=AttractionVisitResponse,
+    summary='Marca ou desmarca um atrativo visitado',
     responses={
         **UNAUTHORIZED_RESPONSE,
         **TRIP_NOT_FOUND_RESPONSE,
@@ -305,6 +331,7 @@ async def update_attraction_visit(
     user: CurrentUser,
     service: TripServiceDep,
 ) -> AttractionVisitResponse:
+    """Marca (`visitado: true`) ou desmarca um atrativo do roteiro."""
     parsed_id = _trip_id_or_404(trip_id)
     change = (
         service.mark_attraction_visited

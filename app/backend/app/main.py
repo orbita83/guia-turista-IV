@@ -34,6 +34,38 @@ from app.routers import auth, streaming, tokens, trips, users
 
 REQUEST_ID_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,64}')
 
+API_DESCRIPTION = """
+Planeja viagens de carro pelo Brasil: rota, custos, clima, atrativos e um
+guia gerado por IA, com histórico salvo por conta.
+
+**Como testar por aqui:**
+
+1. Crie a conta em `POST /api/v1/usuarios/`.
+2. Clique em **Authorize** e informe o e-mail no campo `username` e a senha.
+3. Chame as rotas com cadeado, como `POST /api/v1/roteiros/planejar`.
+
+Erros sempre vêm no formato `{"detail": ...}`.
+"""
+
+OPENAPI_TAGS = [
+    {
+        'name': 'autenticação',
+        'description': 'Login por senha, Google ou visitante, e o token JWT.',
+    },
+    {
+        'name': 'usuarios',
+        'description': 'Cadastro e gestão da própria conta.',
+    },
+    {
+        'name': 'roteiros',
+        'description': 'Planejamento, histórico, guia em streaming e GPX.',
+    },
+    {
+        'name': 'operação',
+        'description': 'Saúde, prontidão e diagnóstico.',
+    },
+]
+
 
 def _build_stream_observer(registry: CollectorRegistry) -> Any:
     try:
@@ -133,7 +165,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 settings = get_settings()
 app = FastAPI(
     title='Guia do Turista Inteligente API',
-    version='1.0.0',
+    version='4.0.0',
+    description=API_DESCRIPTION,
+    openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -226,12 +260,22 @@ class RequestObservabilityMiddleware:
 app.add_middleware(RequestObservabilityMiddleware)
 
 
-@app.get('/healthz', tags=['operação'])
+@app.get('/healthz', tags=['operação'], summary='Verifica se a API está viva')
 async def healthz() -> dict[str, str]:
+    """Responde enquanto o processo estiver no ar, sem consultar o banco."""
     return {'status': 'ok'}
 
 
-@app.get('/readyz', tags=['operação'])
+@app.get(
+    '/readyz',
+    tags=['operação'],
+    summary='Verifica se a API está pronta',
+    responses={
+        HTTPStatus.SERVICE_UNAVAILABLE: {
+            'description': 'Banco ou recursos internos indisponíveis'
+        }
+    },
+)
 async def readyz(
     request: Request,
     session_factory: SessionFactoryDep = None,
@@ -260,7 +304,14 @@ async def readyz(
     return JSONResponse({'status': 'ready'})
 
 
-@app.get('/api/v1/operacao/telemetria', tags=['operação'])
+@app.get(
+    '/api/v1/operacao/telemetria',
+    tags=['operação'],
+    summary='Mostra métricas de operação',
+    responses={
+        HTTPStatus.UNAUTHORIZED: {'description': 'Token ausente ou inválido'}
+    },
+)
 async def operational_telemetry(
     request: Request,
     _user: CurrentUser,
@@ -277,7 +328,9 @@ async def operational_telemetry(
     )
 
 
-@app.get('/circuits', tags=['operação'])
+@app.get(
+    '/circuits', tags=['operação'], summary='Mostra o estado dos disjuntores'
+)
 async def circuits(request: Request) -> dict[str, list[dict[str, Any]]]:
     """Estado atual de cada disjuntor de circuito (diagnóstico)."""
     breakers: dict[str, CircuitBreaker] = request.app.state.circuit_breakers

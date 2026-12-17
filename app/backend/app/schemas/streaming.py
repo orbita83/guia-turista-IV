@@ -10,7 +10,21 @@ ShortText = Annotated[
 
 
 class GuideStreamRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+    """Destino e contexto opcional do guia; só `destino` é obrigatório."""
+
+    model_config = ConfigDict(
+        extra='forbid',
+        json_schema_extra={
+            'examples': [
+                {
+                    'destino': 'Salvador, BA',
+                    'dias_estadia': 3,
+                    'estilo_viagem': 'cultural',
+                    'atrativos': ['Pelourinho', 'Farol da Barra'],
+                }
+            ]
+        },
+    )
 
     destino: ShortText
     dias_estadia: int | None = Field(default=None, ge=1, le=5)

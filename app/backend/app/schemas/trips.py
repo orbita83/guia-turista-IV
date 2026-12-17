@@ -189,12 +189,16 @@ class ModeloViagemLegado(BaseModel):
 
 
 class ClimaViagem(ModeloViagemLegado):
+    """Clima no destino, já formatado para exibição."""
+
     temperatura: str | None = None
     umidade: str | None = None
     vento: str | None = None
 
 
 class PercursoViagem(ModeloViagemLegado):
+    """Distância e tempo de carro da rota principal."""
+
     distancia: str | None = None
     tempo: str | None = None
 
@@ -213,11 +217,15 @@ class ViagemLegada(ModeloViagemLegado):
 
 
 class TripCreateResponse(BaseModel):
+    """Viagem planejada e um aviso quando algum provedor usou contingência."""
+
     viagem: ViagemLegada
     aviso: str | None = None
 
 
 class TripListResponse(BaseModel):
+    """Viagens salvas pela conta."""
+
     viagens: list[ViagemLegada]
 
 
@@ -236,6 +244,19 @@ class TripExportResponse(BaseModel):
 
 
 class AttractionVisitUpdate(BaseModel):
+    """Marca (`visitado: true`) ou desmarca um atrativo do roteiro."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            'examples': [
+                {
+                    'atrativo_id': 'abaiara-praca-igreja-matriz',
+                    'visitado': True,
+                }
+            ]
+        }
+    )
+
     atrativo_id: str = Field(min_length=1, max_length=200)
     visitado: bool
 
@@ -250,6 +271,19 @@ class AttractionVisitUpdate(BaseModel):
 
 class AttractionVisitResponse(BaseModel):
     """Estado da marcação de visita depois da atualização."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            'examples': [
+                {
+                    'roteiro_id': '0b7e6a52-3f0c-4d8e-9a51-2c6f1d9e7b10',
+                    'atrativo_id': 'abaiara-praca-igreja-matriz',
+                    'visitado': True,
+                    'atrativos_visitados_ids': ['abaiara-praca-igreja-matriz'],
+                }
+            ]
+        }
+    )
 
     roteiro_id: str
     atrativo_id: str
