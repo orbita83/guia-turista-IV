@@ -27,7 +27,7 @@ Localmente, `docker compose up -d --build` sobe o mesmo fluxo em `http://localho
 | `api` | Raiz `app/backend`, `Dockerfile` | `8001` | Privada | `1` | Trava de concorrência em memória (`DK-08`) |
 | `web` | Raiz `.`, `app/frontend/Dockerfile` | `8080` | Pública (HTTPS) | `1+` | `PORT` injetada pela plataforma |
 
-Enquanto a issue #30 não remover o `viagens.json`, um novo deploy de `api` reinicia o sistema de arquivos do contêiner se não houver volume persistente montado no serviço.
+As contas e as viagens são persistidas no PostgreSQL 18 (após a issue #30), sobrevivendo a novos deploys do serviço `api`. Além disso, o contêiner `web` gera `/etc/nginx/resolver.conf` na subida (`valid=10s`) e resolve `API_URL` dinamicamente a cada requisição, evitando erro `502` se o serviço `api` trocar de IP sem reiniciar `web`.
 
 ## Variáveis de ambiente (nomes)
 

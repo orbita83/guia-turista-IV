@@ -34,3 +34,8 @@
 
 - Provisionamento de serviços/PostgreSQL 18 na GuaraCloud e cadastro da URL pública no Google Cloud OAuth são passos manuais externos ao repositório.
 - O serviço `web` não recebe `.env` no `compose.yaml`, garantindo que segredos da API não entrem no ambiente ou na imagem estática do nginx.
+
+## Emenda aprovada (revisão PR #61)
+
+- **DNS dinâmico no nginx:** adicionado `app/frontend/15-dns-resolver.sh` (executado em `/docker-entrypoint.d/` antes do `20-envsubst-on-templates.sh`) para ler os `nameserver` de `/etc/resolv.conf` e gerar `resolver ... valid=10s;` em `/etc/nginx/resolver.conf`; `app/frontend/nginx.conf.template` passa a incluir esse arquivo e usar `set $api_upstream "${API_URL}";` com `proxy_pass $api_upstream;` para re-resolver o hostname `api` quando o contêiner/serviço trocar de IP sem reiniciar `web`.
+- **Sincronização com `development`:** branch atualizada com os PRs `#60` e `#62`, alinhando `compose.yaml` e removendo a ressalva obsoleta sobre `viagens.json` em `docs/operacao/deploy-guaracloud.md`.

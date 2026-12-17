@@ -17,6 +17,7 @@ ENV PORT=8080 \
     NGINX_ENVSUBST_FILTER="^(PORT|API_URL)$"
 
 COPY --from=build /repo/app/frontend/dist /usr/share/nginx/html
+COPY --chmod=755 app/frontend/15-dns-resolver.sh /docker-entrypoint.d/15-dns-resolver.sh
 COPY app/frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
 
 EXPOSE 8080
