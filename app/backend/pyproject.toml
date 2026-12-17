@@ -116,23 +116,32 @@ select = ['I', 'F', 'E', 'W', 'PL', 'PT', 'FAST']
     'PLR2004',
     'PLR6104',
 ]
-'tests/test_altimetria_service.py' = ['E501', 'PLC2401', 'PLR2004', 'PT011']
-'tests/test_atrativos_osm.py' = ['E501', 'PLC0415', 'PLR2004']
-'tests/test_circuit_breaker.py' = ['PLR2004', 'PT011']
-'tests/test_config_security.py' = ['PLR2004']
-'tests/test_custos_service.py' = ['E501', 'PLR2004']
-'tests/test_gpx.py' = ['E501', 'PLC0415', 'PLR2004']
-'tests/test_history_isolation.py' = ['E501', 'PLC0415', 'PLR2004']
-'tests/test_http_api.py' = ['E501', 'PLC0415', 'PLR0915', 'PLR2004', 'PLW0108']
-'tests/test_local_processing.py' = ['PLR2004']
-'tests/test_main_observability.py' = ['PLR2004']
-'tests/test_migrated_services.py' = ['E501', 'PLC0415', 'PLR2004', 'PT006']
-'tests/test_postos_service.py' = ['E501', 'PLR2004']
-'tests/test_route_geometry.py' = ['E501']
-'tests/test_schemas.py' = ['E501', 'PLC1901', 'PLR2004', 'PLR6301', 'PT006']
-'tests/test_session_cleanup.py' = ['PLC0415', 'PLR2004']
-'tests/test_stream_metrics.py' = ['PLC0415', 'PLR2004']
-'tests/test_streaming.py' = [
+'tests/services/test_altimetria_service.py' = ['E501', 'PLC2401', 'PLR2004', 'PT011']
+'tests/services/test_atrativos_osm.py' = ['E501', 'PLC0415', 'PLR2004']
+'tests/core/test_circuit_breaker.py' = ['PLR2004', 'PT011']
+'tests/core/test_config_security.py' = ['PLR2004']
+'tests/services/test_custos_service.py' = ['E501', 'PLR2004']
+'tests/api/test_gpx.py' = ['E501', 'PLR2004']
+'tests/api/test_history_isolation.py' = ['PLR2004']
+'tests/api/test_google_visitor_session.py' = ['PLC0415', 'PLR2004']
+'tests/api/test_operational.py' = ['PLR2004']
+'tests/api/test_trips_history.py' = ['E501', 'PLC0415', 'PLR2004']
+'tests/api/test_trips_planning.py' = [
+    'E501',
+    'PLC0415',
+    'PLR0915',
+    'PLR2004',
+    'PLW0108',
+]
+'tests/services/test_local_processing.py' = ['PLR2004']
+'tests/api/test_main_observability.py' = ['PLR2004']
+'tests/services/test_migrated_services.py' = ['E501', 'PLC0415', 'PLR2004', 'PT006']
+'tests/services/test_postos_service.py' = ['E501', 'PLR2004']
+'tests/services/test_route_geometry.py' = ['E501']
+'tests/api/test_schemas.py' = ['E501', 'PLC1901', 'PLR2004', 'PLR6301', 'PT006']
+'tests/api/test_session_cleanup.py' = ['PLR2004']
+'tests/core/test_stream_metrics.py' = ['PLC0415', 'PLR2004']
+'tests/api/test_streaming.py' = [
     'E501',
     'PLC0415',
     'PLC1901',
@@ -157,7 +166,7 @@ asyncio_default_fixture_loop_scope = 'function'
 source = ['app']
 
 [tool.coverage.report]
-fail_under = 91
+fail_under = 93
 show_missing = true
 skip_empty = true
 
