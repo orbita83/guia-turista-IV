@@ -1,15 +1,28 @@
+"""Rotas de sessão, login com Google, modo visitante e encerramento."""
+
 import logging
-import math
-import time
-import uuid
 from http import HTTPStatus
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.core.operational import operational_snapshot
-from app.dependencies import HttpClientDep, SettingsDep, StorageDep
+from app.dependencies import (
+    UNAUTHORIZED_HEADERS,
+    AuthServiceDep,
+    CurrentAccount,
+    HttpClientDep,
+    OptionalCurrentAccount,
+    OptionalStorageDep,
+    SettingsDep,
+)
+from app.models import User as DomainUser
+from app.models import UserKind
+from app.routers.cookies import (
+    clear_access_token_cookie,
+    set_access_token_cookie,
+)
 from app.schemas.auth import (
     GoogleLoginRequest,
     OperationalTelemetry,
@@ -17,109 +30,120 @@ from app.schemas.auth import (
     User,
     UserResponse,
 )
+from app.services.auth import (
+    GoogleEmailConflictError,
+    GoogleProfile,
+    InvalidRestoreError,
+    SessionGrant,
+)
 from app.services.integrations import verify_google_token
 from app.services.sessions import (
-    SESSION_STARTED_AT,
-    VISITOR_TTL_SECONDS,
     session_timing,
+    storage_user_key,
+    visitor_remaining_ms,
 )
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/v1/auth', tags=['autenticação'])
-GOOGLE_RESTORE_TTL_SECONDS = VISITOR_TTL_SECONDS
-PRESERVED_GOOGLE_USER = 'google_usuario_preservado'
-PRESERVED_GOOGLE_EXPIRATION = 'google_usuario_expira_em'
 
 
-def _session_expiration(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return None
-    try:
-        expiration = float(value)
-    except TypeError, ValueError, OverflowError:
-        return None
-    return expiration if math.isfinite(expiration) else None
+class AuthDeps:
+    """Dependências compartilhadas pelas rotas de autenticação."""
+
+    def __init__(
+        self,
+        service: AuthServiceDep,
+        storage: OptionalStorageDep,
+        settings: SettingsDep,
+    ) -> None:
+        self.service = service
+        self.storage = storage
+        self.settings = settings
 
 
-def _forget_active_visitor(request: Request, storage: Any) -> None:
-    user = request.session.get('usuario')
-    if isinstance(user, dict) and user.get('tipo') == 'visitante':
-        storage.forget_visitor(str(user.get('id', '')))
+type AuthDepsDep = Annotated[AuthDeps, Depends()]
 
 
-def _session_is_active(request: Request, storage: Any) -> bool:
-    user = request.session.get('usuario')
-    session_id = request.session.get('session_id')
-    return (
-        isinstance(user, dict)
-        and isinstance(session_id, str)
-        and storage.valid_session(
-            session_id, str(user.get('id', '')), str(user.get('tipo', ''))
-        )
+def _schema_user_kind(
+    kind: UserKind,
+) -> Literal['local', 'google', 'visitante']:
+    if kind is UserKind.local:
+        return 'local'
+    if kind is UserKind.google:
+        return 'google'
+    return 'visitante'
+
+
+def _user_response(user: DomainUser) -> User:
+    return User(
+        id=str(user.id),
+        nome=user.name or 'Viajante',
+        email=user.email or '',
+        foto=user.picture_url or '',
+        tipo=_schema_user_kind(user.kind),
     )
 
 
-def _revoke_session(request: Request, storage: Any) -> None:
-    session_id = request.session.get('session_id')
-    if isinstance(session_id, str):
-        storage.revoke_session(session_id)
+def _forget_visitor_storage(storage: Any, visitor_id: int | None) -> None:
+    if storage is None or visitor_id is None:
+        return
+    try:
+        key = storage_user_key(visitor_id, UserKind.visitante)
+        storage.forget_visitor(key)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.warning(
+            'Falha ao limpar viagens temporárias do visitante %s (%s).',
+            visitor_id,
+            type(exc).__name__,
+        )
 
 
-def _start_session(
-    request: Request, storage: Any, user: dict[str, Any]
-) -> None:
-    session_id = uuid.uuid4().hex
-    storage.register_session(session_id, str(user['id']), str(user['tipo']))
-    request.session['session_id'] = session_id
-    request.session['usuario'] = user
-    request.session[SESSION_STARTED_AT] = time.time()
-
-
-def _user_response(data: dict[str, Any]) -> User:
-    return User(
-        id=str(data['id']),
-        nome=str(data.get('nome') or 'Viajante'),
-        email=str(data.get('email') or ''),
-        foto=str(data.get('foto') or ''),
-        tipo='visitante' if data.get('tipo') == 'visitante' else 'google',
+def _grant_response(
+    grant: SessionGrant, response: Response, deps: AuthDeps
+) -> UserResponse:
+    _forget_visitor_storage(deps.storage, grant.removed_visitor_id)
+    set_access_token_cookie(response, grant.token, deps.settings)
+    started, duration_ms = session_timing(
+        grant.account.claims.auth_time, now=grant.account.claims.auth_time
+    )
+    return UserResponse(
+        usuario=_user_response(grant.account.user),
+        session_started_at=started,
+        session_duration_ms=duration_ms,
     )
 
 
 @router.get('/session', response_model=SessionResponse)
-def get_session(
-    request: Request, storage: StorageDep, settings: SettingsDep
+async def get_session(
+    request: Request,
+    account: OptionalCurrentAccount,
+    storage: OptionalStorageDep,
+    settings: SettingsDep,
 ) -> SessionResponse:
-    user = request.session.get('usuario')
-    if isinstance(user, dict) and not _session_is_active(request, storage):
-        request.session.clear()
-        user = None
-    if isinstance(user, dict) and user.get('tipo') == 'visitante':
-        expires_at = _session_expiration(
-            request.session.get('visitor_expires_at')
-        )
-        if expires_at is None or time.time() >= expires_at:
-            _revoke_session(request, storage)
-            storage.forget_visitor(str(user.get('id', '')))
-            request.session.clear()
-            user = None
-    session_started_at, session_duration_ms = (
-        session_timing(request.session)
-        if isinstance(user, dict)
+    """Devolve o estado atual da sessão e os parâmetros iniciais da SPA."""
+    started_at, duration_ms = (
+        session_timing(account.claims.auth_time)
+        if account is not None
         else (None, None)
     )
     operational = None
-    if isinstance(user, dict):
+    if account is not None and storage is not None:
         try:
             operational = operational_snapshot(
                 storage, request.app.state.started_at
             )
         except OSError, ValueError, TypeError, AttributeError:
-            # Falha nas métricas não deve impedir o usuário de restaurar a sessão.
+            # Falha nas métricas não impede o bootstrap da sessão.
             logger.warning(
                 'Telemetria operacional indisponível ao consultar sessão.'
             )
+    remaining = (
+        visitor_remaining_ms(account.user.expires_at)
+        if account is not None and account.user.kind is UserKind.visitante
+        else None
+    )
     return SessionResponse(
-        usuario=_user_response(user) if isinstance(user, dict) else None,
+        usuario=_user_response(account.user) if account is not None else None,
         google_client_id=settings.google_client_id,
         telemetria_operacional=(
             OperationalTelemetry.model_validate(operational)
@@ -127,195 +151,134 @@ def get_session(
             else None
         ),
         ufs=sorted(settings.states),
-        session_started_at=session_started_at,
-        session_duration_ms=session_duration_ms,
-        visitor_remaining_ms=(
-            max(0.0, (expires_at - time.time()) * 1000)
-            if isinstance(user, dict)
-            and user.get('tipo') == 'visitante'
-            and expires_at is not None
-            else None
-        ),
+        session_started_at=started_at,
+        session_duration_ms=duration_ms,
+        visitor_remaining_ms=remaining,
     )
 
 
-@router.post('/google', response_model=UserResponse)
+@router.post(
+    '/google',
+    response_model=UserResponse,
+    responses={
+        HTTPStatus.UNAUTHORIZED: {'description': 'Credencial Google inválida'},
+        HTTPStatus.CONFLICT: {
+            'description': 'E-mail já cadastrado em conta local'
+        },
+    },
+)
 async def login_google(
     payload: GoogleLoginRequest,
-    request: Request,
+    response: Response,
+    account: OptionalCurrentAccount,
     client: HttpClientDep,
-    storage: StorageDep,
-    settings: SettingsDep,
+    deps: AuthDepsDep,
 ) -> UserResponse:
+    """Autentica via credencial Google e emite token JWT em cookie HttpOnly."""
     try:
-        profile = await verify_google_token(
+        profile_data = await verify_google_token(
             client,
             payload.credential.strip(),
-            google_client_id=settings.google_client_id,
+            google_client_id=deps.settings.google_client_id,
         )
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning(
             'Falha na validação da credencial Google: %s', type(exc).__name__
         )
-        profile = None
-    if not isinstance(profile, dict):
+        profile_data = None
+    if not isinstance(profile_data, dict):
         raise HTTPException(
             status_code=HTTPStatus.UNAUTHORIZED,
             detail='Credencial Google inválida.',
+            headers=UNAUTHORIZED_HEADERS,
         )
 
-    user_id = str(profile.get('sub') or profile.get('id') or '').strip()
-    if not user_id:
+    google_sub = str(
+        profile_data.get('sub') or profile_data.get('id') or ''
+    ).strip()
+    if not google_sub:
         raise HTTPException(
             status_code=HTTPStatus.UNAUTHORIZED,
             detail='A credencial Google não contém uma identidade válida.',
+            headers=UNAUTHORIZED_HEADERS,
         )
-    user = {
-        'id': user_id,
-        'nome': profile.get('name') or profile.get('nome') or 'Usuário Google',
-        'email': profile.get('email') or '',
-        'foto': profile.get('picture') or profile.get('foto') or '',
-        'tipo': 'google',
-    }
-    _forget_active_visitor(request, storage)
-    _revoke_session(request, storage)
-    request.session.clear()
-    _start_session(request, storage, user)
-    started, _ = session_timing(request.session)
-    return UserResponse(
-        usuario=_user_response(user),
-        session_started_at=started,
-        session_duration_ms=0.0,
+
+    profile = GoogleProfile(
+        google_sub=google_sub,
+        name=str(
+            profile_data.get('name')
+            or profile_data.get('nome')
+            or 'Usuário Google'
+        ),
+        email=str(profile_data.get('email') or '').strip() or None,
+        picture_url=(
+            str(
+                profile_data.get('picture') or profile_data.get('foto') or ''
+            ).strip()
+            or None
+        ),
     )
+    try:
+        grant = await deps.service.login_google(profile, current=account)
+    except GoogleEmailConflictError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail='E-mail já cadastrado em conta local.',
+        ) from exc
+
+    return _grant_response(grant, response, deps)
 
 
 @router.post('/visitor', response_model=UserResponse)
-def login_visitor(request: Request, storage: StorageDep) -> UserResponse:
-    visitor_id = f'visitante_{uuid.uuid4().hex[:8]}'
-    current_user = request.session.get('usuario')
-    if not _session_is_active(request, storage) or not storage.consume_session(
-        request.session.get('session_id', ''),
-        str(current_user.get('id', ''))
-        if isinstance(current_user, dict)
-        else '',
-        str(current_user.get('tipo', ''))
-        if isinstance(current_user, dict)
-        else '',
-    ):
-        current_user = None
-    preserved_user = None
-    preserved_expiration = None
-    now = time.time()
-    if isinstance(current_user, dict) and current_user.get('tipo') == 'google':
-        preserved_user = current_user
-        preserved_expiration = now + GOOGLE_RESTORE_TTL_SECONDS
-    elif (
-        isinstance(current_user, dict)
-        and current_user.get('tipo') == 'visitante'
-    ):
-        existing_expiration = _session_expiration(
-            request.session.get(PRESERVED_GOOGLE_EXPIRATION)
+async def login_visitor(
+    response: Response,
+    account: OptionalCurrentAccount,
+    deps: AuthDepsDep,
+) -> UserResponse:
+    """Cria conta visitante de 2h e emite token JWT em cookie HttpOnly."""
+    grant = await deps.service.login_visitor(current=account)
+    if deps.storage is not None:
+        deps.storage.ensure_visitor(
+            storage_user_key(grant.account.user.id, UserKind.visitante)
         )
-        if (
-            isinstance(request.session.get(PRESERVED_GOOGLE_USER), dict)
-            and existing_expiration is not None
-            and now < existing_expiration
-        ):
-            preserved_user = request.session[PRESERVED_GOOGLE_USER]
-            preserved_expiration = existing_expiration
-        _forget_active_visitor(request, storage)
-
-    user = {
-        'id': visitor_id,
-        'nome': 'Viajante Convidado',
-        'email': 'visitante@local.dev',
-        'foto': 'https://lh3.googleusercontent.com/a/default-user=s96-c',
-        'tipo': 'visitante',
-    }
-    now = time.time()
-    storage.ensure_visitor(visitor_id)
-    _revoke_session(request, storage)
-    request.session.clear()
-    _start_session(request, storage, user)
-    request.session['visitor_expires_at'] = now + VISITOR_TTL_SECONDS
-    if preserved_user is not None and preserved_expiration is not None:
-        request.session[PRESERVED_GOOGLE_USER] = preserved_user
-        request.session[PRESERVED_GOOGLE_EXPIRATION] = preserved_expiration
-    started, _ = session_timing(request.session)
-    return UserResponse(
-        usuario=_user_response(user),
-        session_started_at=started,
-        session_duration_ms=0.0,
-    )
+    return _grant_response(grant, response, deps)
 
 
-@router.post('/restore-google', response_model=UserResponse)
-def restore_google_user(request: Request, storage: StorageDep) -> UserResponse:
-    visitor = request.session.get('usuario')
-    visitor_expiration = _session_expiration(
-        request.session.get('visitor_expires_at')
-    )
-    if (
-        not isinstance(visitor, dict)
-        or visitor.get('tipo') != 'visitante'
-        or not _session_is_active(request, storage)
-        or visitor_expiration is None
-        or time.time() >= visitor_expiration
-    ):
-        if isinstance(visitor, dict) and visitor.get('tipo') == 'visitante':
-            _revoke_session(request, storage)
-            storage.forget_visitor(str(visitor.get('id', '')))
-            request.session.clear()
-        raise HTTPException(
-            status_code=HTTPStatus.UNAUTHORIZED,
-            detail='Sessão de visitante inválida.',
-        )
-
-    preserved_user = request.session.get(PRESERVED_GOOGLE_USER)
-    preserved_expiration = _session_expiration(
-        request.session.get(PRESERVED_GOOGLE_EXPIRATION)
-    )
-    if (
-        not isinstance(preserved_user, dict)
-        or preserved_user.get('tipo') != 'google'
-        or not str(preserved_user.get('id', '')).strip()
-        or preserved_expiration is None
-        or time.time() >= preserved_expiration
-    ):
-        request.session.pop(PRESERVED_GOOGLE_USER, None)
-        request.session.pop(PRESERVED_GOOGLE_EXPIRATION, None)
+@router.post(
+    '/restore-google',
+    response_model=UserResponse,
+    responses={
+        HTTPStatus.UNAUTHORIZED: {
+            'description': 'Sessão visitante inválida ou sem vínculo Google'
+        }
+    },
+)
+async def restore_google_user(
+    response: Response,
+    account: CurrentAccount,
+    deps: AuthDepsDep,
+) -> UserResponse:
+    """Restaura a conta Google vinculada ao visitante e remove o visitante."""
+    try:
+        grant = await deps.service.restore_google(account)
+    except InvalidRestoreError as exc:
         raise HTTPException(
             status_code=HTTPStatus.UNAUTHORIZED,
             detail='Não há uma sessão Google válida para restaurar.',
-        )
+            headers=UNAUTHORIZED_HEADERS,
+        ) from exc
 
-    google_user = {
-        **preserved_user,
-        'id': str(preserved_user['id']),
-        'tipo': 'google',
-    }
-    session_id = request.session.get('session_id')
-    if not isinstance(session_id, str) or not storage.consume_session(
-        session_id, str(visitor['id']), 'visitante'
-    ):
-        raise HTTPException(
-            status_code=HTTPStatus.UNAUTHORIZED,
-            detail='Sessão de visitante encerrada.',
-        )
-    storage.forget_visitor(str(visitor.get('id', '')))
-    request.session.clear()
-    _start_session(request, storage, google_user)
-    started, _ = session_timing(request.session)
-    return UserResponse(
-        usuario=_user_response(google_user),
-        session_started_at=started,
-        session_duration_ms=0.0,
-    )
+    return _grant_response(grant, response, deps)
 
 
 @router.post('/logout', status_code=HTTPStatus.NO_CONTENT)
-def logout(request: Request, storage: StorageDep) -> Response:
-    _forget_active_visitor(request, storage)
-    _revoke_session(request, storage)
-    request.session.clear()
-    return Response(status_code=HTTPStatus.NO_CONTENT)
+async def logout(
+    account: OptionalCurrentAccount,
+    deps: AuthDepsDep,
+) -> Response:
+    """Apaga o cookie de acesso e remove a conta visitante do banco."""
+    removed_visitor_id = await deps.service.logout(account)
+    _forget_visitor_storage(deps.storage, removed_visitor_id)
+    response = Response(status_code=HTTPStatus.NO_CONTENT)
+    clear_access_token_cookie(response, deps.settings)
+    return response

@@ -1,26 +1,46 @@
-"""Regras de tempo da sessão do usuário, independentes do framework HTTP."""
+"""Regras de tempo e chaves de sessão independentes do framework HTTP."""
 
-import time
-from collections.abc import MutableMapping
 from datetime import UTC, datetime
-from typing import Any
+
+from app.models import UserKind
 
 VISITOR_TTL_SECONDS = 2 * 60 * 60
-SESSION_STARTED_AT = 'session_started_at'
 
 
-def session_timing(session: MutableMapping[str, Any]) -> tuple[str, float]:
-    """Devolve o início da sessão em ISO 8601 e a duração em milissegundos.
-
-    Início ausente ou inválido é reiniciado agora e gravado na sessão.
-    """
-    now = time.time()
-    try:
-        started_at_f = float(session[SESSION_STARTED_AT])
-    except KeyError, TypeError, ValueError:
-        started_at_f = now
-        session[SESSION_STARTED_AT] = started_at_f
-
-    iso = datetime.fromtimestamp(started_at_f, tz=UTC).isoformat()
-    duration_ms = max(0.0, round((now - started_at_f) * 1000, 2))
+def session_timing(
+    auth_time: datetime, *, now: datetime | None = None
+) -> tuple[str, float]:
+    """Devolve o início da sessão em ISO 8601 e a duração em milissegundos."""
+    current = now or datetime.now(UTC)
+    started = (
+        auth_time.astimezone(UTC)
+        if auth_time.tzinfo is not None
+        else auth_time.replace(tzinfo=UTC)
+    )
+    iso = started.isoformat()
+    duration_ms = max(
+        0.0, round((current - started).total_seconds() * 1000, 2)
+    )
     return iso, duration_ms
+
+
+def visitor_remaining_ms(
+    expires_at: datetime | None, *, now: datetime | None = None
+) -> float | None:
+    """Calcula o tempo restante da sessão visitante em milissegundos."""
+    if expires_at is None:
+        return None
+    current = now or datetime.now(UTC)
+    target = (
+        expires_at.astimezone(UTC)
+        if expires_at.tzinfo is not None
+        else expires_at.replace(tzinfo=UTC)
+    )
+    return max(0.0, round((target - current).total_seconds() * 1000, 2))
+
+
+def storage_user_key(user_id: int, kind: UserKind | str) -> str:
+    """Monta a chave temporária do usuário para o TripStorage legado."""
+    if kind == UserKind.visitante:
+        return f'visitante_{user_id}'
+    return str(user_id)

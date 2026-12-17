@@ -3,20 +3,53 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator, MutableMapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import BackgroundTasks, Request
 from fastapi.testclient import TestClient
+from freezegun import freeze_time
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import get_settings
+from app.core.security import TokenClaims
 from app.core.storage import TripStorage
-from app.dependencies import get_session_factory, get_storage
+from app.dependencies import (
+    ACCESS_TOKEN_COOKIE,
+    get_current_account,
+    get_session_factory,
+    get_storage,
+)
 from app.main import app
+from app.models import User, UserKind
 from app.schemas.trips import TripCreateRequest
+from app.services.auth import AuthenticatedAccount
+from app.services.sessions import storage_user_key
+
+
+def _test_account(
+    user_id: int = 1, kind: UserKind = UserKind.visitante
+) -> AuthenticatedAccount:
+    now = datetime.now(UTC)
+    user = User(
+        name='Viajante Teste',
+        kind=kind,
+        expires_at=(
+            now + timedelta(hours=2) if kind == UserKind.visitante else None
+        ),
+    )
+    user.id = user_id
+    return AuthenticatedAccount(
+        user=user,
+        claims=TokenClaims(
+            subject=str(user_id),
+            auth_time=now,
+            expires_at=now + timedelta(minutes=30),
+        ),
+    )
 
 
 @pytest.fixture
@@ -26,8 +59,11 @@ def storage(tmp_path) -> TripStorage:
 
 @pytest.fixture
 def client(
-    storage: TripStorage, monkeypatch: pytest.MonkeyPatch
+    storage: TripStorage,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
+    import app.routers.trips as trips_router
     import app.services.trips as trip_services
 
     async def unavailable_osm(
@@ -36,10 +72,15 @@ def client(
         return [], 'indisponivel'
 
     monkeypatch.setattr(trip_services, 'buscar_atrativos_osm', unavailable_osm)
+    trips_router._recent_requests.clear()
+    trips_router._active_requests.clear()
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_storage] = lambda: storage
     with TestClient(app) as test_client:
         test_client.app.state.trip_storage = storage  # type: ignore[attr-defined]
         yield test_client
+    trips_router._recent_requests.clear()
+    trips_router._active_requests.clear()
     app.dependency_overrides.clear()
 
 
@@ -105,7 +146,8 @@ def test_planning_persists_once_in_background_after_response(
     assert response.status_code == 200
     assert response.json()['viagem']['id'] == 'background-trip'
     user_id = client.get('/api/v1/auth/session').json()['usuario']['id']
-    assert [item['id'] for item in storage.list_for_user(user_id)] == [
+    visitor_key = storage_user_key(int(user_id), UserKind.visitante)
+    assert [item['id'] for item in storage.list_for_user(visitor_key)] == [
         'background-trip'
     ]
 
@@ -398,25 +440,27 @@ def test_historico_legado_recebe_catalogo_sem_alterar_dados(
     client: TestClient, storage: TripStorage
 ) -> None:
     user = client.post('/api/v1/auth/visitor').json()['usuario']
+    visitor_key = storage_user_key(int(user['id']), UserKind.visitante)
     legacy = {
         'id': 'antiga',
         'destino': 'Recife - PE',
         'atrativos_visitados_ids': ['atrativo-1'],
     }
-    storage.add_for_user(user['id'], legacy, user)
+    storage.add_for_user(visitor_key, legacy, user)
     trip = client.get('/api/v1/roteiros/minhas-viagens').json()['viagens'][0]
     assert trip['atrativos'][0]['id'] == 'atrativo-1'
     assert trip['atrativos_visitados_ids'] == ['atrativo-1']
     assert trip['atrativos_fonte'] == 'catalogo_local'
-    assert 'atrativos' not in storage.list_for_user(user['id'])[0]
+    assert 'atrativos' not in storage.list_for_user(visitor_key)[0]
 
 
 def test_abaiara_legada_recebe_locais_e_aceita_visita_somente_de_id_catalogado(
     client: TestClient, storage: TripStorage
 ) -> None:
     user = client.post('/api/v1/auth/visitor').json()['usuario']
+    visitor_key = storage_user_key(int(user['id']), UserKind.visitante)
     storage.add_for_user(
-        user['id'], {'id': 'abaiara-antiga', 'destino': 'Abaiara - CE'}, user
+        visitor_key, {'id': 'abaiara-antiga', 'destino': 'Abaiara - CE'}, user
     )
     trip = client.get('/api/v1/roteiros/minhas-viagens').json()['viagens'][0]
     assert len(trip['atrativos']) == 2
@@ -469,6 +513,7 @@ def test_visitor_session_create_list_delete_and_logout(
     assert login.status_code == 200
     login_payload = login.json()
     user = login_payload['usuario']
+    visitor_key = storage_user_key(int(user['id']), UserKind.visitante)
     assert user['tipo'] == 'visitante'
     assert login_payload['session_started_at'] is not None
     assert isinstance(login_payload['session_duration_ms'], (int, float))
@@ -501,7 +546,7 @@ def test_visitor_session_create_list_delete_and_logout(
     }
 
     async def fake_plan_trip(form, active_user, **kwargs):
-        assert active_user['id'] == user['id']
+        assert active_user['id'] == visitor_key
         kwargs['storage'].add_for_user(active_user['id'], trip, active_user)
         return trip
 
@@ -534,7 +579,7 @@ def test_visitor_session_create_list_delete_and_logout(
     logged_out = client.post('/api/v1/auth/logout')
     assert logged_out.status_code == 204
     assert client.get('/api/v1/auth/session').json()['usuario'] is None
-    assert storage.list_for_user(user['id']) == []
+    assert storage.list_for_user(visitor_key) == []
 
 
 def test_trip_endpoints_require_a_backend_session(client: TestClient) -> None:
@@ -733,7 +778,7 @@ async def test_client_disconnect_cancels_planning_before_persistence(
                 payload,
                 request=request,
                 background_tasks=BackgroundTasks(),
-                user={'id': 'disconnect-test-user', 'tipo': 'visitante'},
+                user=_test_account(10),
                 client=client,
                 storage=storage,
                 circuit_breakers=breakers,
@@ -756,7 +801,6 @@ async def test_client_disconnect_through_asgi_middleware_cancels_planning(
 ) -> None:
     from app.dependencies import (
         get_circuit_breakers,
-        get_current_user,
         get_http_client,
     )
     from app.routers import trips as trips_router
@@ -785,10 +829,7 @@ async def test_client_disconnect_through_asgi_middleware_cancels_planning(
         'guide': CircuitBreaker('guide'),
     }
     original_overrides = app.dependency_overrides.copy()
-    app.dependency_overrides[get_current_user] = lambda: {
-        'id': 'asgi-disconnect-user',
-        'tipo': 'visitante',
-    }
+    app.dependency_overrides[get_current_account] = lambda: _test_account(11)
     app.dependency_overrides[get_http_client] = lambda: object()
     app.dependency_overrides[get_storage] = lambda: object()
     app.dependency_overrides[get_circuit_breakers] = lambda: breakers
@@ -897,7 +938,7 @@ async def test_external_route_cancellation_cleans_planning_and_disconnect_tasks(
                 payload,
                 request=request,
                 background_tasks=BackgroundTasks(),
-                user={'id': 'external-cancel-user', 'tipo': 'visitante'},
+                user=_test_account(12),
                 client=client,
                 storage=object(),
                 circuit_breakers=breakers,
@@ -1054,15 +1095,19 @@ def test_google_auth_maps_verified_profile_to_session(
         '/api/v1/auth/google', json={'credential': 'valid-credential'}
     )
     assert response.status_code == 200
-    assert response.json()['usuario'] == {
-        'id': 'google-user-1',
+    usuario = response.json()['usuario']
+    assert usuario['id'].isdigit()
+    assert usuario == {
+        'id': usuario['id'],
         'nome': 'Ana',
         'email': 'ana@example.test',
         'foto': 'https://example.test/ana.png',
         'tipo': 'google',
     }
-    assert client.get('/api/v1/auth/session').json()['usuario']['id'] == (
-        'google-user-1'
+    assert client.cookies.get(ACCESS_TOKEN_COOKIE)
+    assert (
+        client.get('/api/v1/auth/session').json()['usuario']['id']
+        == (usuario['id'])
     )
 
 
@@ -1081,22 +1126,19 @@ def test_google_session_can_be_restored_after_visitor_mode(
         }
 
     monkeypatch.setattr(auth_router, 'verify_google_token', fake_verify)
+    google_login = client.post(
+        '/api/v1/auth/google', json={'credential': 'verified'}
+    )
+    assert google_login.status_code == 200
+    google_user = google_login.json()['usuario']
+    google_id = google_user['id']
     google_trip = {'id': 'google-trip', 'origem': 'Recife'}
-    storage.add_for_user(
-        'google-user-restore',
-        google_trip,
-        {'id': 'google-user-restore', 'nome': 'Ana', 'tipo': 'google'},
-    )
-    assert (
-        client.post(
-            '/api/v1/auth/google', json={'credential': 'verified'}
-        ).status_code
-        == 200
-    )
+    storage.add_for_user(google_id, google_trip, google_user)
 
     visitor = client.post('/api/v1/auth/visitor').json()['usuario']
+    visitor_key = storage_user_key(int(visitor['id']), UserKind.visitante)
     visitor_trip = {'id': 'visitor-trip', 'origem': 'Natal'}
-    storage.add_for_user(visitor['id'], visitor_trip, visitor)
+    storage.add_for_user(visitor_key, visitor_trip, visitor)
     assert client.get('/api/v1/roteiros/minhas-viagens').json() == {
         'viagens': [visitor_trip]
     }
@@ -1106,11 +1148,11 @@ def test_google_session_can_be_restored_after_visitor_mode(
     restored = client.post('/api/v1/auth/restore-google')
 
     assert restored.status_code == 200
-    assert restored.json()['usuario']['id'] == 'google-user-restore'
+    assert restored.json()['usuario']['id'] == google_id
     assert client.get('/api/v1/roteiros/minhas-viagens').json() == {
         'viagens': [google_trip]
     }
-    assert storage.list_for_user(visitor['id']) == []
+    assert storage.list_for_user(visitor_key) == []
 
 
 def test_google_restore_requires_an_unexpired_signed_session(
@@ -1123,13 +1165,19 @@ def test_google_restore_requires_an_unexpired_signed_session(
         return {'sub': 'google-user-expiring', 'name': 'Ana'}
 
     monkeypatch.setattr(auth_router, 'verify_google_token', fake_verify)
-    client.post('/api/v1/auth/google', json={'credential': 'verified'})
-    client.post('/api/v1/auth/visitor')
-    monkeypatch.setattr(auth_router, '_session_expiration', lambda value: 0.0)
+    with freeze_time('2026-12-16T12:00:00+00:00') as frozen:
+        assert (
+            client.post(
+                '/api/v1/auth/google', json={'credential': 'verified'}
+            ).status_code
+            == 200
+        )
+        assert client.post('/api/v1/auth/visitor').status_code == 200
+        frozen.tick(timedelta(hours=2, seconds=1))
 
-    expired = client.post('/api/v1/auth/restore-google')
-    assert expired.status_code == 401
-    assert client.get('/api/v1/auth/session').json()['usuario'] is None
+        expired = client.post('/api/v1/auth/restore-google')
+        assert expired.status_code == 401
+        assert client.get('/api/v1/auth/session').json()['usuario'] is None
 
 
 def test_google_restore_is_revoked_by_account_switch_and_logout(
@@ -1144,12 +1192,11 @@ def test_google_restore_is_revoked_by_account_switch_and_logout(
     monkeypatch.setattr(auth_router, 'verify_google_token', fake_verify)
     client.post('/api/v1/auth/google', json={'credential': 'one'})
     client.post('/api/v1/auth/visitor')
-    client.post('/api/v1/auth/google', json={'credential': 'two'})
+    two_id = client.post(
+        '/api/v1/auth/google', json={'credential': 'two'}
+    ).json()['usuario']['id']
     assert client.post('/api/v1/auth/restore-google').status_code == 401
-    assert (
-        client.get('/api/v1/auth/session').json()['usuario']['id']
-        == 'google-two'
-    )
+    assert client.get('/api/v1/auth/session').json()['usuario']['id'] == two_id
 
     client.post('/api/v1/auth/visitor')
     assert client.post('/api/v1/auth/logout').status_code == 204
@@ -1172,11 +1219,11 @@ def test_cookies_anteriores_nao_restauram_sessao(
         ).status_code
         == 200
     )
-    google_cookie = client.cookies.get('guia_turista_session')
     assert client.post('/api/v1/auth/visitor').status_code == 200
-    visitor_cookie = client.cookies.get('guia_turista_session')
+    visitor_cookie = client.cookies.get(ACCESS_TOKEN_COOKIE)
     if transition == 'logout':
         assert client.post('/api/v1/auth/logout').status_code == 204
+        assert client.get('/api/v1/auth/session').json()['usuario'] is None
     elif transition == 'troca':
         assert (
             client.post(
@@ -1188,11 +1235,8 @@ def test_cookies_anteriores_nao_restauram_sessao(
         assert client.post('/api/v1/auth/restore-google').status_code == 200
     client.cookies.clear()
     assert visitor_cookie is not None
-    client.cookies.set('guia_turista_session', visitor_cookie)
+    client.cookies.set(ACCESS_TOKEN_COOKIE, visitor_cookie)
     assert client.post('/api/v1/auth/restore-google').status_code == 401
-    client.cookies.clear()
-    assert google_cookie is not None
-    client.cookies.set('guia_turista_session', google_cookie)
     assert client.get('/api/v1/roteiros/minhas-viagens').status_code == 401
 
 
@@ -1207,23 +1251,32 @@ def test_attraction_visit_patch_persists_only_for_active_users(
         return {'sub': f'google-{credential}', 'name': credential}
 
     monkeypatch.setattr(auth_router, 'verify_google_token', fake_verify)
-    storage.add_for_user(
-        'google-owner',
-        {'id': 'owner-trip', 'atrativos': [{'id': 'poi-1'}]},
-        {'id': 'google-owner', 'tipo': 'google'},
-    )
-    storage.add_for_user(
-        'google-other',
-        {'id': 'other-trip', 'atrativos': [{'id': 'poi-1'}]},
-        {'id': 'google-other', 'tipo': 'google'},
-    )
 
     unauthorized = client.patch(
         '/api/v1/roteiros/owner-trip/visitas',
         json={'atrativo_id': 'poi-1', 'visitado': True},
     )
     assert unauthorized.status_code == 401
-    client.post('/api/v1/auth/google', json={'credential': 'owner'})
+
+    other_user = client.post(
+        '/api/v1/auth/google', json={'credential': 'other'}
+    ).json()['usuario']
+    other_id = other_user['id']
+    storage.add_for_user(
+        other_id,
+        {'id': 'other-trip', 'atrativos': [{'id': 'poi-1'}]},
+        other_user,
+    )
+
+    owner_user = client.post(
+        '/api/v1/auth/google', json={'credential': 'owner'}
+    ).json()['usuario']
+    owner_id = owner_user['id']
+    storage.add_for_user(
+        owner_id,
+        {'id': 'owner-trip', 'atrativos': [{'id': 'poi-1'}]},
+        owner_user,
+    )
 
     updated = client.patch(
         '/api/v1/roteiros/owner-trip/visitas',
@@ -1231,10 +1284,10 @@ def test_attraction_visit_patch_persists_only_for_active_users(
     )
     assert updated.status_code == 200
     assert updated.json()['atrativos_visitados_ids'] == ['poi-1']
-    assert storage.list_for_user('google-owner')[0][
-        'atrativos_visitados_ids'
-    ] == ['poi-1']
-    assert storage.list_for_user('google-other') == [
+    assert storage.list_for_user(owner_id)[0]['atrativos_visitados_ids'] == [
+        'poi-1'
+    ]
+    assert storage.list_for_user(other_id) == [
         {'id': 'other-trip', 'atrativos': [{'id': 'poi-1'}]}
     ]
     assert (
@@ -1257,8 +1310,9 @@ def test_visitas_sao_idempotentes_e_recarregadas_no_historico(
     client: TestClient, storage: TripStorage
 ) -> None:
     visitor = client.post('/api/v1/auth/visitor').json()['usuario']
+    visitor_key = storage_user_key(int(visitor['id']), UserKind.visitante)
     storage.add_for_user(
-        visitor['id'],
+        visitor_key,
         {'id': 'trip-visits', 'atrativos': [{'id': 'poi-1'}]},
         visitor,
     )
@@ -1286,19 +1340,18 @@ def test_visitas_sao_idempotentes_e_recarregadas_no_historico(
 
 def test_expired_visitor_session_is_cleared(
     client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
     storage: TripStorage,
 ) -> None:
-    import app.routers.auth as auth_router
+    with freeze_time('2026-12-16T12:00:00+00:00') as frozen:
+        login = client.post('/api/v1/auth/visitor')
+        visitor_id = int(login.json()['usuario']['id'])
+        visitor_key = storage_user_key(visitor_id, UserKind.visitante)
+        assert storage.list_for_user(visitor_key) == []
 
-    monkeypatch.setattr(auth_router, 'VISITOR_TTL_SECONDS', 0)
-    login = client.post('/api/v1/auth/visitor')
-    visitor_id = login.json()['usuario']['id']
-    assert storage.list_for_user(visitor_id) == []
-
-    session = client.get('/api/v1/auth/session')
-    assert session.json()['usuario'] is None
-    assert client.get('/api/v1/roteiros/minhas-viagens').status_code == 401
+        frozen.tick(timedelta(hours=2, seconds=1))
+        session = client.get('/api/v1/auth/session')
+        assert session.json()['usuario'] is None
+        assert client.get('/api/v1/roteiros/minhas-viagens').status_code == 401
 
 
 def test_json_export_preserves_metadata_and_only_exposes_active_user(
@@ -1308,17 +1361,6 @@ def test_json_export_preserves_metadata_and_only_exposes_active_user(
 ) -> None:
     import app.routers.auth as auth_router
 
-    storage.add_for_user(
-        'google-user-1',
-        {'id': 'trip-a', 'origem': 'Recife', 'destino': 'Natal'},
-        {'id': 'google-user-1', 'nome': 'Ana', 'tipo': 'google'},
-    )
-    storage.add_for_user(
-        'google-user-2',
-        {'id': 'trip-private', 'origem': 'Privado', 'destino': 'Privado'},
-        {'id': 'google-user-2', 'nome': 'Outra pessoa', 'tipo': 'google'},
-    )
-
     async def fake_verify(client, credential, *, google_client_id):
         return {
             'sub': 'google-user-1',
@@ -1327,7 +1369,19 @@ def test_json_export_preserves_metadata_and_only_exposes_active_user(
         }
 
     monkeypatch.setattr(auth_router, 'verify_google_token', fake_verify)
-    client.post('/api/v1/auth/google', json={'credential': 'credential'})
+    login = client.post('/api/v1/auth/google', json={'credential': 'cred'})
+    owner = login.json()['usuario']
+    owner_id = owner['id']
+    storage.add_for_user(
+        owner_id,
+        {'id': 'trip-a', 'origem': 'Recife', 'destino': 'Natal'},
+        owner,
+    )
+    storage.add_for_user(
+        '999999',
+        {'id': 'trip-private', 'origem': 'Privado', 'destino': 'Privado'},
+        {'id': '999999', 'nome': 'Outra pessoa', 'tipo': 'google'},
+    )
     response = client.get('/api/v1/roteiros/minhas-viagens/json')
 
     assert response.status_code == 200
@@ -1335,11 +1389,9 @@ def test_json_export_preserves_metadata_and_only_exposes_active_user(
     assert exported['versao_schema'] == '1.0'
     assert exported['total_usuarios'] == 1
     assert exported['total_roteiros'] == 1
-    assert set(exported['usuarios']) == {'google-user-1'}
-    assert (
-        exported['usuarios']['google-user-1']['roteiros'][0]['id'] == 'trip-a'
-    )
-    assert 'google-user-2' not in response.text
+    assert set(exported['usuarios']) == {owner_id}
+    assert exported['usuarios'][owner_id]['roteiros'][0]['id'] == 'trip-a'
+    assert '999999' not in response.text
 
 
 def test_json_export_preserva_campos_legados_sem_acrescentar_campos(
@@ -1350,6 +1402,7 @@ def test_json_export_preserva_campos_legados_sem_acrescentar_campos(
         encoding='utf-8',
     )
     visitor = client.post('/api/v1/auth/visitor').json()['usuario']
+    visitor_key = storage_user_key(int(visitor['id']), UserKind.visitante)
 
     response = client.get('/api/v1/roteiros/minhas-viagens/json')
 
@@ -1362,7 +1415,7 @@ def test_json_export_preserva_campos_legados_sem_acrescentar_campos(
         'total_roteiros',
     }
     assert exported['campo_legado'] == 'mantido'
-    assert exported['usuarios'][visitor['id']]['roteiros'] == []
+    assert exported['usuarios'][visitor_key]['roteiros'] == []
 
 
 def test_plan_trip_empty_city_returns_validation_error(

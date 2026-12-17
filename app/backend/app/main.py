@@ -24,7 +24,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
@@ -141,14 +140,6 @@ app = FastAPI(
     title='Guia do Turista Inteligente API',
     version='1.0.0',
     lifespan=lifespan,
-)
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=settings.secret_key,
-    session_cookie=settings.session_cookie_name,
-    same_site=settings.session_cookie_samesite,
-    https_only=settings.session_cookie_secure,
-    max_age=None,
 )
 app.add_middleware(
     CORSMiddleware,

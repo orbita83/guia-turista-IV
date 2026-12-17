@@ -82,28 +82,54 @@ def test_state_abbreviation_preserves_accent_insensitive_matching() -> None:
 async def test_verify_google_token_checks_audience_and_maps_legacy_fields() -> (
     None
 ):
+    payloads = [
+        {
+            'sub': 'user-1',
+            'aud': 'client',
+            'iss': 'https://accounts.google.com',
+            'email_verified': True,
+            'email': 'ana@example.com',
+            'name': 'Ana',
+            'picture': 'photo',
+        },
+        {
+            'sub': 'user-1',
+            'aud': 'client',
+            'iss': 'https://evil.example.com',
+            'email_verified': True,
+            'name': 'Ana',
+        },
+        {
+            'sub': 'user-1',
+            'aud': 'client',
+            'iss': 'https://accounts.google.com',
+            'email_verified': False,
+            'name': 'Ana',
+        },
+    ]
+    calls = 0
+
     def response(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
         assert request.url.params['id_token'] == 'valid'
         assert request.extensions['timeout']['connect'] == 4.0
-        return httpx.Response(
-            200,
-            json={
-                'sub': 'user-1',
-                'aud': 'client',
-                'name': 'Ana',
-                'picture': 'photo',
-            },
-        )
+        index = min(calls, len(payloads) - 1)
+        calls += 1
+        return httpx.Response(200, json=payloads[index])
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(response)
     ) as client:
         result = await verify_google_token(client, ' valid ', 'client')
+        invalid_issuer = await verify_google_token(client, 'valid', 'client')
+        unverified = await verify_google_token(client, 'valid', 'client')
         invalid_audience = await verify_google_token(client, 'valid', 'other')
     assert result is not None
     assert result['id'] == 'user-1'
     assert result['nome'] == 'Ana'
     assert result['foto'] == 'photo'
+    assert invalid_issuer is None
+    assert unverified is None
     assert invalid_audience is None
 
 

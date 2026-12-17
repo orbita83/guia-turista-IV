@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.storage import TripStorage
-from app.dependencies import get_storage
+from app.dependencies import get_session_factory, get_storage
 from app.main import app
 from app.services.gpx import GPX_NAMESPACE, generate_gpx
 
@@ -96,29 +96,38 @@ def test_generate_gpx_rejects_missing_or_invalid_geometry(
 
 
 def test_gpx_endpoint_enforces_session_and_user_ownership(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, db_session_factory
 ) -> None:
     from app.routers import auth
 
     storage = TripStorage(tmp_path / 'trips.json')
-    storage.add_for_user('alice', sample_trip(), {'tipo': 'google'})
-    storage.add_for_user(
-        'bob', {**sample_trip(), 'id': 'bob-trip'}, {'tipo': 'google'}
-    )
 
     async def verify(_client, credential, *, google_client_id):
         return {'sub': credential, 'name': credential}
 
     monkeypatch.setattr(auth, 'verify_google_token', verify)
+    app.dependency_overrides[get_session_factory] = lambda: db_session_factory
     app.dependency_overrides[get_storage] = lambda: storage
     try:
         with TestClient(app) as client:
             app.state.trip_storage = storage
+            bob_id = client.post(
+                '/api/v1/auth/google', json={'credential': 'bob'}
+            ).json()['usuario']['id']
+            storage.add_for_user(
+                bob_id, {**sample_trip(), 'id': 'bob-trip'}, {'tipo': 'google'}
+            )
+            client.cookies.clear()
+
             assert (
                 client.get('/api/v1/roteiros/trip-1/exportar/gpx').status_code
                 == 401
             )
-            client.post('/api/v1/auth/google', json={'credential': 'alice'})
+            alice_id = client.post(
+                '/api/v1/auth/google', json={'credential': 'alice'}
+            ).json()['usuario']['id']
+            storage.add_for_user(alice_id, sample_trip(), {'tipo': 'google'})
+
             response = client.get('/api/v1/roteiros/trip-1/exportar/gpx')
             assert response.status_code == 200
             assert response.headers['content-type'].startswith(

@@ -38,30 +38,6 @@ class TripStorage:
         self._lock = threading.RLock()
         self._file_lock = FileLock(str(self.path) + '.lock')
         self._visitor_trips: dict[str, list[dict[str, Any]]] = {}
-        self._active_sessions: dict[str, tuple[str, str]] = {}
-
-    def register_session(
-        self, session_id: str, user_id: str, kind: str
-    ) -> None:
-        with self._lock:
-            self._active_sessions[session_id] = (user_id, kind)
-
-    def valid_session(self, session_id: str, user_id: str, kind: str) -> bool:
-        with self._lock:
-            return self._active_sessions.get(session_id) == (user_id, kind)
-
-    def revoke_session(self, session_id: str) -> None:
-        with self._lock:
-            self._active_sessions.pop(session_id, None)
-
-    def consume_session(
-        self, session_id: str, user_id: str, kind: str
-    ) -> bool:
-        with self._lock:
-            if self._active_sessions.get(session_id) != (user_id, kind):
-                return False
-            del self._active_sessions[session_id]
-            return True
 
     @staticmethod
     def _is_visitor(user_id: str) -> bool:

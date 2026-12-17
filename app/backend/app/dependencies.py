@@ -1,8 +1,5 @@
 """Composição das dependências das rotas e seus apelidos `Annotated`."""
 
-import logging
-import math
-import time
 from collections.abc import AsyncIterator
 from http import HTTPStatus
 from typing import Annotated, Any
@@ -18,8 +15,6 @@ from app.core.security import InvalidAccessTokenError
 from app.repositories.users import UserRepository
 from app.services.auth import AuthenticatedAccount, AuthService
 from app.services.users import UserService
-
-logger = logging.getLogger(__name__)
 
 ACCESS_TOKEN_COOKIE = 'guia_access_token'
 UNAUTHORIZED_HEADERS = {'WWW-Authenticate': 'Bearer'}
@@ -65,13 +60,6 @@ def get_optional_storage(request: Request) -> Any | None:
     return getattr(request.app.state, 'trip_storage', None)
 
 
-def get_session_storage(request: Request) -> Any:
-    user = request.session.get('usuario')
-    if not isinstance(user, dict) or not user.get('id'):
-        return None
-    return get_storage(request)
-
-
 def get_circuit_breakers(request: Request) -> dict[str, CircuitBreaker]:
     breakers = getattr(request.app.state, 'circuit_breakers', None)
     if not isinstance(breakers, dict) or any(
@@ -85,54 +73,6 @@ def get_circuit_breakers(request: Request) -> dict[str, CircuitBreaker]:
     return breakers
 
 
-def get_current_user(
-    request: Request, storage: Annotated[Any, Depends(get_session_storage)]
-) -> dict[str, Any]:
-    user = request.session.get('usuario')
-    if not isinstance(user, dict) or not user.get('id'):
-        raise HTTPException(
-            status_code=HTTPStatus.UNAUTHORIZED,
-            detail='Autenticação necessária.',
-        )
-
-    session_id = request.session.get('session_id')
-    if not isinstance(session_id, str) or not storage.valid_session(
-        session_id, str(user['id']), str(user.get('tipo', ''))
-    ):
-        request.session.clear()
-        raise HTTPException(
-            status_code=HTTPStatus.UNAUTHORIZED,
-            detail='Sessão inválida ou encerrada.',
-        )
-
-    if user.get('tipo') == 'visitante':
-        expiration = request.session.get('visitor_expires_at')
-        if isinstance(expiration, bool) or not isinstance(
-            expiration, (int, float, str)
-        ):
-            expires_at: float = 0.0
-        else:
-            try:
-                expires_at = float(expiration)
-            except TypeError, ValueError, OverflowError:
-                expires_at = 0
-        if not math.isfinite(expires_at) or time.time() >= expires_at:
-            storage.revoke_session(session_id)
-            try:
-                storage.forget_visitor(str(user['id']))
-            except Exception as error:  # noqa: BLE001 - revogação deve prevalecer sobre falha de limpeza
-                logger.warning(
-                    'Falha ao limpar sessão visitante expirada: %s',
-                    type(error).__name__,
-                )
-            request.session.clear()
-            raise HTTPException(
-                status_code=HTTPStatus.UNAUTHORIZED,
-                detail='A sessão de visitante expirou.',
-            )
-    return user
-
-
 type HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
 type SettingsDep = Annotated[Settings, Depends(get_settings)]
 type CircuitBreakersDep = Annotated[
@@ -143,7 +83,6 @@ type OptionalStorageDep = Annotated[Any | None, Depends(get_optional_storage)]
 type SessionFactoryDep = Annotated[
     async_sessionmaker[AsyncSession] | None, Depends(get_session_factory)
 ]
-type CurrentUser = Annotated[dict[str, Any], Depends(get_current_user)]
 
 type BearerTokenDep = Annotated[str | None, Depends(bearer_scheme)]
 type CookieTokenDep = Annotated[str | None, Depends(cookie_scheme)]
@@ -181,19 +120,35 @@ def get_user_service(
 
 
 def get_auth_service(
-    users: UserRepositoryDep, settings: SettingsDep
+    session: DbSessionDep, users: UserRepositoryDep, settings: SettingsDep
 ) -> AuthService:
-    return AuthService(users, settings)
+    return AuthService(session, users, settings)
 
 
 type UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 type AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 
+async def _authenticate_token(
+    token: str,
+    factory: SessionFactoryDep,
+    settings: SettingsDep,
+) -> AuthenticatedAccount:
+    if factory is None:
+        raise HTTPException(
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+            detail='Banco de dados indisponível.',
+        )
+    async with factory() as session:
+        service = AuthService(session, UserRepository(session), settings)
+        return await service.authenticate(token)
+
+
 async def get_current_account(
     bearer: BearerTokenDep,
     cookie: CookieTokenDep,
-    service: AuthServiceDep,
+    factory: SessionFactoryDep,
+    settings: SettingsDep,
 ) -> AuthenticatedAccount:
     """Identifica a conta pelo token; o Bearer vale mais que o cookie."""
     token = bearer or cookie
@@ -204,7 +159,7 @@ async def get_current_account(
             headers=UNAUTHORIZED_HEADERS,
         )
     try:
-        return await service.authenticate(token)
+        return await _authenticate_token(token, factory, settings)
     except InvalidAccessTokenError as exc:
         raise HTTPException(
             status_code=HTTPStatus.UNAUTHORIZED,
@@ -213,6 +168,31 @@ async def get_current_account(
         ) from exc
 
 
+async def get_optional_account(
+    bearer: BearerTokenDep,
+    cookie: CookieTokenDep,
+    factory: SessionFactoryDep,
+    settings: SettingsDep,
+) -> AuthenticatedAccount | None:
+    """Identifica a conta pelo token quando presente; senão, `None`."""
+    token = bearer or cookie
+    if not token:
+        return None
+    try:
+        return await _authenticate_token(token, factory, settings)
+    except InvalidAccessTokenError:
+        return None
+
+
+# Mantido durante a migração das rotas de viagem para preservar overrides.
+get_current_user = get_current_account
+
 type CurrentAccount = Annotated[
     AuthenticatedAccount, Depends(get_current_account)
+]
+type CurrentUser = Annotated[
+    AuthenticatedAccount, Depends(get_current_account)
+]
+type OptionalCurrentAccount = Annotated[
+    AuthenticatedAccount | None, Depends(get_optional_account)
 ]

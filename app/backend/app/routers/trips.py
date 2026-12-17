@@ -25,7 +25,9 @@ from app.schemas.trips import (
     TripListResponse,
     ViagemLegada,
 )
+from app.services.auth import AuthenticatedAccount
 from app.services.gpx import generate_gpx
+from app.services.sessions import storage_user_key
 from app.services.trips import (
     UnknownAttractionError,
     delete_trip,
@@ -45,6 +47,20 @@ WARNING_TIMEOUT = (
     'O serviço Gemini excedeu o tempo limite da requisição. '
     'Um guia de contingência foi gerado.'
 )
+
+
+def _storage_key(account: AuthenticatedAccount) -> str:
+    return storage_user_key(account.user.id, account.user.kind)
+
+
+def _storage_profile(account: AuthenticatedAccount) -> dict[str, Any]:
+    return {
+        'id': _storage_key(account),
+        'nome': account.user.name,
+        'email': account.user.email or '',
+        'foto': account.user.picture_url or '',
+        'tipo': account.user.kind.value,
+    }
 
 
 def _request_key(user_id: str, payload: TripCreateRequest) -> str:
@@ -68,7 +84,7 @@ async def _wait_for_disconnect(request: Request) -> None:
 async def get_my_trips(
     user: CurrentUser, storage: StorageDep
 ) -> TripListResponse:
-    trips = await run_in_threadpool(list_trips, storage, str(user['id']))
+    trips = await run_in_threadpool(list_trips, storage, _storage_key(user))
     return TripListResponse(
         viagens=[ViagemLegada.model_validate(trip) for trip in trips]
     )
@@ -84,7 +100,7 @@ async def get_my_trips_json(
 ) -> dict[str, Any]:
     """Expõe os metadados antigos da base, isolando a exportação ao usuário ativo."""
     return await run_in_threadpool(
-        storage.data_for_user, str(user['id']), user
+        storage.data_for_user, _storage_key(user), _storage_profile(user)
     )
 
 
@@ -109,7 +125,9 @@ async def create_trip(
     circuit_breakers: CircuitBreakersDep,
     settings: SettingsDep,
 ) -> TripCreateResponse:
-    key = _request_key(str(user['id']), payload)
+    storage_key = _storage_key(user)
+    profile = _storage_profile(user)
+    key = _request_key(storage_key, payload)
     now = time.monotonic()
     async with _locks_guard:
         expired_keys = [
@@ -135,7 +153,7 @@ async def create_trip(
         planning = asyncio.create_task(
             plan_trip(
                 form,
-                user,
+                profile,
                 client=client,
                 storage=storage,
                 states=settings.states,
@@ -179,7 +197,7 @@ async def create_trip(
 
     diagnostic = trip.get('diagnostico_ia')
     background_tasks.add_task(
-        persist_trip, storage, str(user['id']), trip, user
+        persist_trip, storage, storage_key, trip, profile
     )
     warning = None
     if (
@@ -196,7 +214,7 @@ async def create_trip(
 async def remove_trip(
     trip_id: str, user: CurrentUser, storage: StorageDep
 ) -> None:
-    await run_in_threadpool(delete_trip, storage, str(user['id']), trip_id)
+    await run_in_threadpool(delete_trip, storage, _storage_key(user), trip_id)
 
 
 @router.get(
@@ -219,7 +237,7 @@ async def export_trip_gpx(
     storage: StorageDep,
     alternative: Annotated[int, Query(ge=-1)] = -1,
 ) -> Response:
-    trips = await run_in_threadpool(storage.list_for_user, str(user['id']))
+    trips = await run_in_threadpool(storage.list_for_user, _storage_key(user))
     trip = next((item for item in trips if item.get('id') == trip_id), None)
     if trip is None:
         raise HTTPException(
@@ -252,7 +270,7 @@ async def update_attraction_visit(
         visited_ids = await run_in_threadpool(
             set_attraction_visit,
             storage,
-            str(user['id']),
+            _storage_key(user),
             trip_id,
             payload.atrativo_id,
             payload.visitado,

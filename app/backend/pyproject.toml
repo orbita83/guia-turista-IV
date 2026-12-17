@@ -11,7 +11,6 @@ dependencies = [
     'google-auth',
     'google-genai',
     'httpx',
-    'itsdangerous',
     'orjson',
     'prometheus-client',
     'psycopg[binary]',
@@ -53,7 +52,6 @@ select = ['I', 'F', 'E', 'W', 'PL', 'PT', 'FAST']
 'app/core/storage.py' = ['E501']
 'app/core/stream_metrics.py' = ['E501']
 'app/main.py' = ['E501', 'PLW0603']
-'app/routers/auth.py' = ['E501']
 'app/routers/streaming.py' = [
     'E501',
     'PLR0912',
