@@ -17,4 +17,5 @@
 **Dependências:** Nenhuma.
 **Testes:** Sucesso de cadastro/login/renovação, erro `401` no login/renovação/rotas protegidas, `409` em e-mail duplicado, `422` por campo, navegação por teclado, exibição por tipo de conta e verificação de ausência de tokens em `localStorage`/`sessionStorage`.
 **Riscos e dúvidas:**
-- O backend em `development` ainda aguarda as issues `#27` (contas locais e JWT) e `#29` (Google e visitante em JWT). Nesta etapa toda a validação é executada com respostas simuladas conforme previsto nas issues `#23` e `#32`; a verificação E2E contra a API real ocorre após `#27` e `#29` chegarem a `development`.
+- O contrato de `POST /api/v1/usuarios/`, `POST /api/v1/auth/token` e `POST /api/v1/auth/refresh_token` foi conferido contra o PR `#54` (`#27`), mesclado em `development`, incluindo o limite de `254` caracteres para e-mail (`AccountCreate.email` e `Form(max_length=254)`).
+- A validação E2E de conta local em `/auth/session`, `/roteiros/*` e `/auth/logout` segue pendente da `#29` (ou integração equivalente do `CurrentAccount` nas rotas existentes). Nesta etapa os fluxos são verificados com respostas simuladas conforme previsto nas issues `#23` e `#32`.

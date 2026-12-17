@@ -314,7 +314,7 @@ export function LocalAuthForm({ isBusy, onLogin, onRegister }: LocalAuthFormProp
               type="email"
               autoComplete="email"
               required
-              maxLength={255}
+              maxLength={254}
               disabled={disabled}
               value={email}
               aria-invalid={Boolean(fieldErrors.email)}
