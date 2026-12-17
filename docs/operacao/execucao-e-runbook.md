@@ -27,6 +27,30 @@ npm run dev --workspace @guia/frontend
 
 O script do frontend executa Vite+; o script do backend executa `uv run task run`.
 
+## Subida com Docker
+
+Com o `.env` configurado (`SECRET_KEY` de 32 caracteres ou mais e as variáveis `POSTGRES_*`), a raiz do monorepo sobe banco e API juntos. A migração roda sozinha antes da API; se ela falhar, a API não sobe.
+
+```bash
+docker compose up -d --build   # sobe banco e API, com o esquema migrado
+docker compose ps              # os dois serviços ficam "healthy"
+docker compose logs -f api     # acompanha a migração e as requisições
+docker compose stop            # para sem apagar dados
+docker compose down            # remove os contêineres e mantém os volumes
+docker compose down -v         # apaga também o banco e as viagens (irreversível)
+```
+
+A API fica em `http://localhost:8001` (`/healthz`, `/readyz`, `/docs`). A SPA em `npm run dev --workspace @guia/frontend` usa essa API pelo proxy do Vite. O `.env` não entra na imagem: as variáveis chegam pelo `env_file` do Compose, e `DATABASE_URL` aponta para `banco:5432`.
+
+Observações:
+
+- `POSTGRES_PASSWORD` deve ser alfanumérica: o Compose a monta dentro da `DATABASE_URL` sem codificação de URL.
+- Se a migração falhar, a API não sobe e o serviço aparece como `Restarting`; a causa está em `docker compose logs api`.
+- A porta 8001 é a mesma do `npm run dev` do backend: use um ou outro.
+- `docker compose stop api` deve terminar com código 0. Durante a migração o SIGTERM só é tratado depois dela; se demorar, o Docker mata o contêiner (137) após 10 s.
+
+Enquanto a issue #30 não remove o JSON, as viagens ficam no volume `viagens_data` (`/dados/viagens.json`) e sobrevivem ao `docker compose down`.
+
 ## Verificação rápida
 
 1. Abrir `http://localhost:8001/healthz` e confirmar processo vivo.
