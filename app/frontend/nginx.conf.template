@@ -6,7 +6,7 @@ map $http_x_forwarded_proto $forwarded_proto {
 server {
     listen ${PORT};
     root /usr/share/nginx/html;
-    include /etc/nginx/resolver.conf;
+    include /tmp/nginx/resolver.conf;
 
     location ~ ^/(api/|healthz$|readyz$|docs|redoc$|openapi\.json$) {
         set $api_upstream "${API_URL}";
