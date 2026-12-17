@@ -35,6 +35,7 @@ from app.schemas.trips import (
     ViagemLegada,
 )
 from app.services.gpx import generate_gpx
+from app.services.integrations import CityNotFoundInStateError
 from app.services.trip_service import (
     UnknownAttractionError,
     parse_trip_id,
@@ -133,6 +134,9 @@ async def get_my_trips_json(
             'description': 'Planejamento conflitante em andamento'
         },
         HTTPStatus.BAD_GATEWAY: {'description': 'Falha de serviço externo'},
+        HTTPStatus.UNPROCESSABLE_CONTENT: {
+            'description': 'Cidade não encontrada na UF informada'
+        },
         HTTPStatus.SERVICE_UNAVAILABLE: {
             'description': 'Banco de dados indisponível'
         },
@@ -210,7 +214,7 @@ async def create_trip(
                 if not task.done():
                     task.cancel()
             await asyncio.gather(planning, disconnect, return_exceptions=True)
-    except ValueError as exc:
+    except (CityNotFoundInStateError, ValueError) as exc:
         raise HTTPException(
             status_code=HTTPStatus.UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc

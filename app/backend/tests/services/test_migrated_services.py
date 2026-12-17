@@ -8,6 +8,7 @@ import pytest
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.services.integrations import (
+    CityNotFoundInStateError,
     geocode,
     get_route,
     get_weather,
@@ -137,6 +138,78 @@ async def test_geocode_prioritizes_brazilian_result_matching_uf() -> None:
             'Recife - PE',
         )
         assert await geocode(client, '', 'PE', STATES) == (0.0, 0.0, 'PE')
+
+
+@pytest.mark.asyncio
+async def test_geocode_recusa_cidade_que_nao_pertence_a_uf_informada() -> None:
+    states = {**STATES, 'RS': 'Rio Grande do Sul'}
+    payload = {
+        'results': [
+            {
+                'name': 'Gramado',
+                'latitude': -29.37,
+                'longitude': -50.87,
+                'country_code': 'BR',
+                'admin1': 'Rio Grande do Sul',
+            }
+        ]
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload)
+        )
+    ) as client:
+        assert await geocode(client, 'Gramado', 'RS', states) == (
+            -29.37,
+            -50.87,
+            'Gramado - RS',
+        )
+        with pytest.raises(
+            CityNotFoundInStateError,
+            match='Gramado.*BA',
+        ):
+            await geocode(client, 'Gramado', 'BA', states)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('payload', [{}, {'results': []}])
+async def test_geocode_recusa_cidade_inexistente_quando_uf_informada(
+    payload: dict[str, Any],
+) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload)
+        )
+    ) as client:
+        with pytest.raises(CityNotFoundInStateError):
+            await geocode(client, 'CidadeQueNaoExiste', 'PE', STATES)
+        assert await geocode(client, 'CidadeQueNaoExiste', '', STATES) == (
+            0.0,
+            0.0,
+            'CidadeQueNaoExiste',
+        )
+
+
+@pytest.mark.asyncio
+async def test_geocode_mantem_fallback_quando_servico_fora_do_ar() -> None:
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get('name') == 'ErroHttp':
+            raise httpx.ConnectError('falha de rede', request=request)
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(failing_handler)
+    ) as client:
+        assert await geocode(client, 'Gramado', 'BA', STATES) == (
+            0.0,
+            0.0,
+            'Gramado - BA',
+        )
+        assert await geocode(client, 'ErroHttp', 'PE', STATES) == (
+            0.0,
+            0.0,
+            'ErroHttp - PE',
+        )
 
 
 @pytest.mark.asyncio

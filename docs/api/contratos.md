@@ -82,6 +82,12 @@ Política aplicada:
   consumidor legado do frontend, que não exige UF para o visitante. Não há inferência
   a partir da cidade.
 - **Cidade vazia/só espaços ou acima de 80 caracteres:** `422`.
+- **Cidade inexistente na UF informada:** quando a UF é informada e a
+  geocodificação confirma que a cidade não pertence àquela UF (ex.: `"Gramado - BA"`
+  ou cidade inexistente), `POST /api/v1/roteiros/planejar` responde `422` com
+  `{"detail": "A cidade \"<cidade>\" não foi encontrada na UF <UF>."}` e não
+  persiste viagem. Se o serviço de geocodificação estiver fora do ar, o
+  planejamento mantém o fallback degradado.
 - **Compatibilidade legada:** a leitura de viagens históricas mantém os campos
   originais, inclusive desconhecidos, sem inventar valores nem descartar dados.
 

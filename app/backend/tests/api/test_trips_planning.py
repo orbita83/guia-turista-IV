@@ -802,3 +802,147 @@ def test_duplicate_trip_planning_returns_conflict(
     )
     duplicate = client.post('/api/v1/roteiros/planejar', json=payload)
     assert duplicate.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ('destino_cidade', 'destino_uf'),
+    [('Gramado', 'BA'), ('CidadeQueNaoExiste', 'BA')],
+)
+def test_planejar_recusa_cidade_fora_da_uf_com_422_sem_gravar(
+    client: TestClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    destino_cidade: str,
+    destino_uf: str,
+) -> None:
+    from app.dependencies import get_http_client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == 'geocoding-api.open-meteo.com':
+            name = request.url.params.get('name')
+            if name == 'Recife':
+                return httpx.Response(
+                    200,
+                    json={
+                        'results': [
+                            {
+                                'name': 'Recife',
+                                'latitude': -8.05,
+                                'longitude': -34.9,
+                                'country_code': 'BR',
+                                'admin1': 'Pernambuco',
+                            }
+                        ]
+                    },
+                )
+            if name == 'Gramado':
+                return httpx.Response(
+                    200,
+                    json={
+                        'results': [
+                            {
+                                'name': 'Gramado',
+                                'latitude': -29.37,
+                                'longitude': -50.87,
+                                'country_code': 'BR',
+                                'admin1': 'Rio Grande do Sul',
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={})
+        raise AssertionError(f'Chamada inesperada: {request.url}')
+
+    async def mocked_http_client():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as mocked:
+            yield mocked
+
+    app.dependency_overrides[get_http_client] = mocked_http_client
+    visitor = client.post('/api/v1/auth/visitor')
+    assert visitor.status_code == 200
+    user_id = visitor.json()['usuario']['id']
+
+    response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'PE',
+            'destino_cidade': destino_cidade,
+            'destino_uf': destino_uf,
+        },
+    )
+
+    assert response.status_code == 422
+    assert destino_cidade in response.json()['detail']
+    assert destino_uf in response.json()['detail']
+    assert stored_trips(db_session_factory, user_id) == []
+
+
+def test_planejar_aceita_gramado_rs_e_mantem_fallback_se_geocode_cair(
+    client: TestClient,
+) -> None:
+    from app.dependencies import get_http_client
+
+    mode = {'down': False}
+
+    cities = {
+        'Recife': {
+            'name': 'Recife',
+            'latitude': -8.05,
+            'longitude': -34.9,
+            'country_code': 'BR',
+            'admin1': 'Pernambuco',
+        },
+        'Gramado': {
+            'name': 'Gramado',
+            'latitude': -29.37,
+            'longitude': -50.87,
+            'country_code': 'BR',
+            'admin1': 'Rio Grande do Sul',
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if (
+            request.url.host == 'geocoding-api.open-meteo.com'
+            and not mode['down']
+        ):
+            city = cities.get(request.url.params.get('name', ''))
+            return httpx.Response(
+                200, json={'results': [city] if city else []}
+            )
+        return httpx.Response(503)
+
+    async def mocked_http_client():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as mocked:
+            yield mocked
+
+    app.dependency_overrides[get_http_client] = mocked_http_client
+    assert client.post('/api/v1/auth/visitor').status_code == 200
+
+    ok_response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Gramado',
+            'destino_uf': 'RS',
+        },
+    )
+    assert ok_response.status_code == 200
+    assert ok_response.json()['viagem']['destino'] == 'Gramado - RS'
+
+    mode['down'] = True
+    fallback_response = client.post(
+        '/api/v1/roteiros/planejar',
+        json={
+            'origem_cidade': 'Recife',
+            'origem_uf': 'PE',
+            'destino_cidade': 'Gramado',
+            'destino_uf': 'BA',
+        },
+    )
+    assert fallback_response.status_code == 200
