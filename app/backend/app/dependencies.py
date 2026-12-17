@@ -3,17 +3,34 @@
 import logging
 import math
 import time
+from collections.abc import AsyncIterator
 from http import HTTPStatus
 from typing import Annotated, Any
 
 import httpx
 from fastapi import Depends, HTTPException, Request
+from fastapi.security import APIKeyCookie, OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import Settings, get_settings
+from app.core.security import InvalidAccessTokenError
+from app.repositories.users import UserRepository
+from app.services.auth import AuthenticatedAccount, AuthService
+from app.services.users import UserService
 
 logger = logging.getLogger(__name__)
+
+ACCESS_TOKEN_COOKIE = 'guia_access_token'
+UNAUTHORIZED_HEADERS = {'WWW-Authenticate': 'Bearer'}
+
+# `auto_error=False`: a dependência escolhe entre os dois e responde o 401.
+bearer_scheme = OAuth2PasswordBearer(
+    tokenUrl='/api/v1/auth/token',
+    refreshUrl='/api/v1/auth/refresh_token',
+    auto_error=False,
+)
+cookie_scheme = APIKeyCookie(name=ACCESS_TOKEN_COOKIE, auto_error=False)
 
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
@@ -127,3 +144,75 @@ type SessionFactoryDep = Annotated[
     async_sessionmaker[AsyncSession] | None, Depends(get_session_factory)
 ]
 type CurrentUser = Annotated[dict[str, Any], Depends(get_current_user)]
+
+type BearerTokenDep = Annotated[str | None, Depends(bearer_scheme)]
+type CookieTokenDep = Annotated[str | None, Depends(cookie_scheme)]
+
+
+async def get_db_session(
+    factory: SessionFactoryDep,
+) -> AsyncIterator[AsyncSession]:
+    """Abre uma sessão do banco por requisição e a fecha ao final."""
+    if factory is None:
+        raise HTTPException(
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+            detail='Banco de dados indisponível.',
+        )
+    async with factory() as session:
+        yield session
+
+
+type DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+
+
+def get_user_repository(session: DbSessionDep) -> UserRepository:
+    return UserRepository(session)
+
+
+type UserRepositoryDep = Annotated[
+    UserRepository, Depends(get_user_repository)
+]
+
+
+def get_user_service(
+    session: DbSessionDep, users: UserRepositoryDep
+) -> UserService:
+    return UserService(session, users)
+
+
+def get_auth_service(
+    users: UserRepositoryDep, settings: SettingsDep
+) -> AuthService:
+    return AuthService(users, settings)
+
+
+type UserServiceDep = Annotated[UserService, Depends(get_user_service)]
+type AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+async def get_current_account(
+    bearer: BearerTokenDep,
+    cookie: CookieTokenDep,
+    service: AuthServiceDep,
+) -> AuthenticatedAccount:
+    """Identifica a conta pelo token; o Bearer vale mais que o cookie."""
+    token = bearer or cookie
+    if not token:
+        raise HTTPException(
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Autenticação necessária.',
+            headers=UNAUTHORIZED_HEADERS,
+        )
+    try:
+        return await service.authenticate(token)
+    except InvalidAccessTokenError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.UNAUTHORIZED,
+            detail='Token inválido ou expirado.',
+            headers=UNAUTHORIZED_HEADERS,
+        ) from exc
+
+
+type CurrentAccount = Annotated[
+    AuthenticatedAccount, Depends(get_current_account)
+]
