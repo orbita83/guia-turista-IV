@@ -135,14 +135,14 @@ def test_http_client_is_closed_when_startup_fails(
             super().__init__(*args, **kwargs)
             created.append(self)
 
-    def broken_storage(*args, **kwargs):
-        raise RuntimeError('storage indisponível')
+    def broken_breakers() -> dict:
+        raise RuntimeError('disjuntores indisponíveis')
 
     monkeypatch.setattr(main.httpx, 'AsyncClient', SpyClient)
-    monkeypatch.setattr(main, 'TripStorage', broken_storage)
+    monkeypatch.setattr(main, 'build_circuit_breakers', broken_breakers)
 
     with (
-        pytest.raises(RuntimeError, match='storage indisponível'),
+        pytest.raises(RuntimeError, match='disjuntores indisponíveis'),
         TestClient(app),
     ):
         pass

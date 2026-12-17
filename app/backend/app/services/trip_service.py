@@ -12,13 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.models import Trip, User
 from app.repositories.trip import TripRepository
 from app.services.atrativos import enriquecer_viagem_legada
-from app.services.trips import UnknownAttractionError
-
-__all__ = [
-    'TripService',
-    'UnknownAttractionError',
-    'persist_trip_in_background',
-]
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +25,18 @@ _EXPORT_PROVIDERS = {
     'roteamento': 'OSRM Routing Engine',
     'inteligencia_artificial': 'Google Gemini (gemini-3.6-flash)',
 }
+
+
+class UnknownAttractionError(ValueError):
+    """Atrativo não pertence à lista persistida da viagem."""
+
+
+def parse_trip_id(raw_id: str) -> UUID | None:
+    """Converte o ID do caminho; ID malformado não identifica viagem."""
+    try:
+        return UUID(raw_id)
+    except ValueError:
+        return None
 
 
 def _parse_trip_id(raw_id: object) -> UUID:
@@ -179,6 +184,11 @@ class TripService:
             return None
         _ensure_known_attraction(trip, attraction_id)
         await self._trips.unmark_visited(trip.id, attraction_id)
+        if 'atrativos_visitados_ids' not in trip.payload:
+            # Objeto novo: o ORM não vê alteração interna no JSONB (DB-13).
+            # Mantém o campo no histórico depois do primeiro desmarcar, como
+            # no JSON antigo.
+            trip.payload = {**trip.payload, 'atrativos_visitados_ids': []}
         await self._session.commit()
         return await self._trips.list_visited_attraction_ids(trip.id)
 
@@ -237,3 +247,15 @@ async def persist_trip_in_background(
                 request_id or 'indisponivel',
                 type(exc).__name__,
             )
+
+
+async def count_trips_in_own_session(
+    session_factory: async_sessionmaker[AsyncSession], user_id: int
+) -> int:
+    """Conta as viagens do usuário em sessão curta, encerrada antes do retorno.
+
+    Usada pelo SSE, que não pode manter conexão do pool durante o stream.
+    """
+    async with session_factory() as session:
+        service = TripService(session, TripRepository(session))
+        return await service.count_for_user(user_id)

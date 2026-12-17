@@ -14,12 +14,13 @@ import anyio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.dependencies import CurrentUser, OptionalStorageDep, SettingsDep
+from app.dependencies import CurrentUser, SessionFactoryDep, SettingsDep
 from app.models import UserKind
 from app.schemas.streaming import GuideStreamRequest
 from app.services.auth import AuthenticatedAccount
 from app.services.guide import stream_guide_with_diagnostics
-from app.services.sessions import session_timing, storage_user_key
+from app.services.sessions import session_timing
+from app.services.trip_service import count_trips_in_own_session
 
 router = APIRouter(prefix='/api/v1/roteiros', tags=['roteiros'])
 _locks_guard = asyncio.Lock()
@@ -48,18 +49,9 @@ def _resolve_request_id(request: Request) -> str:
     return uuid.uuid4().hex
 
 
-def _resolve_user_trip_count(storage: Any | None, user_id: str) -> int | None:
-    if storage is not None:
-        if hasattr(storage, 'count_for_user'):
-            return storage.count_for_user(user_id)
-        if hasattr(storage, 'list_for_user'):
-            return len(storage.list_for_user(user_id))
-    return None
-
-
 def _telemetry_data(
     account: AuthenticatedAccount,
-    storage: Any | None,
+    trip_count: int | None,
     stage: str,
     started: float,
     request_id: str,
@@ -67,9 +59,6 @@ def _telemetry_data(
 ) -> dict[str, Any]:
     user = account.user
     started_at_iso, duration_ms = session_timing(account.claims.auth_time)
-    trip_count = _resolve_user_trip_count(
-        storage, storage_user_key(user.id, user.kind)
-    )
     data: dict[str, Any] = {
         'stage': stage,
         'requestId': request_id,
@@ -98,14 +87,21 @@ async def stream_guide(
     payload: GuideStreamRequest,
     request: Request,
     user: CurrentUser,
-    storage: OptionalStorageDep,
+    session_factory: SessionFactoryDep,
     settings: SettingsDep,
 ) -> StreamingResponse:
     started = perf_counter()
     request_id = _resolve_request_id(request)
     context = payload.model_dump(exclude_none=True)
-    storage_key = storage_user_key(user.user.id, user.user.kind)
-    key = f'{storage_key}:{json.dumps(context, sort_keys=True, ensure_ascii=False).casefold()}'
+    key = f'{user.user.id}:{json.dumps(context, sort_keys=True, ensure_ascii=False).casefold()}'
+    # Lida uma vez e com a sessão já fechada: o stream não segura conexão do
+    # pool (DB-11) e não cria viagens, então o número não muda durante ele.
+    trip_count = (
+        await count_trips_in_own_session(session_factory, user.user.id)
+        if session_factory is not None
+        else None
+    )
+
     async with _locks_guard:
         if key in _active_requests:
             _observe(request, 'conflict', started)
@@ -129,7 +125,9 @@ async def stream_guide(
         # 1. Telemetria inicial emitida imediatamente no canal de conexão
         yield _frame(
             'telemetry',
-            _telemetry_data(user, storage, 'connected', started, request_id),
+            _telemetry_data(
+                user, trip_count, 'connected', started, request_id
+            ),
         )
         try:
             while True:
@@ -172,7 +170,7 @@ async def stream_guide(
                         'telemetry',
                         _telemetry_data(
                             user,
-                            storage,
+                            trip_count,
                             'streaming',
                             started,
                             request_id,
@@ -188,7 +186,7 @@ async def stream_guide(
                         'telemetry',
                         _telemetry_data(
                             user,
-                            storage,
+                            trip_count,
                             'completed',
                             started,
                             request_id,

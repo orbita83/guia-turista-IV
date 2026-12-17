@@ -7,7 +7,6 @@ dependencies = [
     'alembic',
     'email-validator',
     'fastapi[standard]',
-    'filelock',
     'google-auth',
     'google-genai',
     'httpx',

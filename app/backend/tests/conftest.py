@@ -3,8 +3,10 @@
 import asyncio
 import os
 import sys
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -30,6 +32,8 @@ from app.core.security import (  # noqa: E402 - idem
 from app.dependencies import get_session_factory  # noqa: E402 - idem
 from app.main import app  # noqa: E402 - idem
 from app.models import Base, User  # noqa: E402 - idem
+from app.repositories.trip import TripRepository  # noqa: E402 - idem
+from app.services.trip_service import TripService  # noqa: E402 - idem
 from tests.factories import UserFactory  # noqa: E402 - idem
 
 if sys.platform == 'win32':
@@ -143,3 +147,67 @@ def access_token_for(
 def bearer(token: str) -> dict[str, str]:
     """Cabeçalho `Authorization` com o token."""
     return {'Authorization': f'Bearer {token}'}
+
+
+def _run_with_trip_service[T](
+    factory: async_sessionmaker[AsyncSession],
+    action: Callable[[TripService], Awaitable[T]],
+) -> T:
+    async def run() -> T:
+        async with factory() as session:
+            return await action(TripService(session, TripRepository(session)))
+
+    return asyncio.run(run())
+
+
+def seed_trip(
+    factory: async_sessionmaker[AsyncSession],
+    user_id: int | str,
+    trip: dict[str, Any],
+) -> dict[str, Any]:
+    """Grava a viagem pela sessão, para testes síncronos com `TestClient`."""
+    return _run_with_trip_service(
+        factory, lambda service: service.create_trip(int(user_id), trip)
+    )
+
+
+def stored_trips(
+    factory: async_sessionmaker[AsyncSession], user_id: int | str
+) -> list[dict[str, Any]]:
+    """Lê do banco as viagens do usuário, para testes síncronos."""
+    return _run_with_trip_service(
+        factory, lambda service: service.list_trips(int(user_id))
+    )
+
+
+class OpenSessionCounter:
+    """Fábrica de sessões que registra quantas estão abertas a cada momento.
+
+    Prova que planejamento e SSE não seguram conexão do pool (DB-11).
+    """
+
+    def __init__(self, factory: async_sessionmaker[AsyncSession]) -> None:
+        self._factory = factory
+        self.open_sessions = 0
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator[AsyncSession]:
+        async with self._factory() as session:
+            self.open_sessions += 1
+            try:
+                yield session
+            finally:
+                self.open_sessions -= 1
+
+
+def stored_payloads(
+    factory: async_sessionmaker[AsyncSession], user_id: int | str
+) -> list[dict[str, Any]]:
+    """Lê o JSON gravado das viagens, sem o enriquecimento da resposta."""
+
+    async def run() -> list[dict[str, Any]]:
+        async with factory() as session:
+            trips = await TripRepository(session).list_for_user(int(user_id))
+            return [trip.payload for trip in trips]
+
+    return asyncio.run(run())

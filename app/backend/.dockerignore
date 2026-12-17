@@ -11,6 +11,5 @@
 htmlcov
 coverage.xml
 tests
-static/data/viagens.json
 Dockerfile
 .dockerignore

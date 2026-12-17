@@ -42,7 +42,6 @@ app/*/coverage/
 .env
 .env.*
 !.env.example
-/app/backend/static/data/viagens.json
 
 # Configuração local e logs
 *.log
